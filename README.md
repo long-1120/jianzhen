@@ -101,6 +101,29 @@ python -m src.eval_loo --root data/raw --model resnet50 --out out/loo.csv
 python -m src.export_onnx --model resnet50 --out models/backbone.onnx
 ```
 
+## 打包与离线准备
+
+```powershell
+# 打包提交用源码包（自动排除 .git、数据集、权重、构建产物）
+powershell -ExecutionPolicy Bypass -File scripts\pack_submit.ps1
+
+# 指定文件名（赛题序号 + 赛题名称 + 团队名称）
+powershell -ExecutionPolicy Bypass -File scripts\pack_submit.ps1 -Name "01_鉴真_团队名称.zip"
+
+# 在有网机器上下载离线依赖，供现场无网络时安装
+powershell -ExecutionPolicy Bypass -File scripts\pack_offline.ps1
+```
+
+离线安装方式：
+
+```powershell
+cd ai
+python -m pip install --no-index --find-links ..\vendor\py -r requirements.txt
+
+cd ..\web
+mvn -o -Dmaven.repo.local=..\vendor\m2 -DskipTests package
+```
+
 ## 提交前检查
 
 - 仓库与代码中不得出现姓名、学号、学院等身份信息

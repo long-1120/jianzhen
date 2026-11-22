@@ -10,6 +10,8 @@ venv/
 ai/data/
 ai/models/
 out/
+dist/
+vendor/
 *.npy
 *.npz
 *.pt
