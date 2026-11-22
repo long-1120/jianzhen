@@ -1,0 +1,81 @@
+"""线性探针：在冻结特征上训练逻辑回归并评测。
+
+用于快速判断某组特征是否「线性可分」，是后续融合与溯源模型的基线。
+"""
+
+import argparse
+from pathlib import Path
+
+import joblib
+import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
+
+def build_pipeline():
+    """标准化 + 类别加权逻辑回归。"""
+    return Pipeline(
+        [
+            ("scaler", StandardScaler()),
+            (
+                "clf",
+                LogisticRegression(max_iter=2000, class_weight="balanced"),
+            ),
+        ]
+    )
+
+
+def train(X, y):
+    """在 (X, y) 上训练，返回拟合好的 pipeline。"""
+    X = np.asarray(X, dtype=np.float32)
+    y = np.asarray(y).astype(int)
+    model = build_pipeline()
+    model.fit(X, y)
+    return model
+
+
+def evaluate(model, X, y):
+    """返回 dict(acc, auc, ap)；数据只有单一类别时给出中文提示并返回 None。"""
+    X = np.asarray(X, dtype=np.float32)
+    y = np.asarray(y).astype(int)
+    if len(np.unique(y)) < 2:
+        print("[提示] 评测集只有单一类别，ACC/AUC/AP 无意义，跳过指标计算")
+        return None
+
+    pred = model.predict(X)
+    proba = model.predict_proba(X)[:, 1]
+    return {
+        "acc": float(accuracy_score(y, pred)),
+        "auc": float(roc_auc_score(y, proba)),
+        "ap": float(average_precision_score(y, proba)),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="训练并评测线性探针")
+    parser.add_argument("--feat", required=True, help="features.py 产出的 npz")
+    parser.add_argument("--out", default="models/probe.joblib", help="模型输出路径")
+    args = parser.parse_args()
+
+    data = np.load(args.feat, allow_pickle=False)
+    if "y" not in data:
+        raise SystemExit(f"特征文件缺少标签 y，请用 features.py 重新生成：{args.feat}")
+    X, y = data["X"].astype(np.float32), data["y"].astype(int)
+
+    print(f"加载特征：X={X.shape}，正负样本数={int(y.sum())}/{int((1 - y).sum())}")
+    model = train(X, y)
+    metrics = evaluate(model, X, y)
+
+    if metrics is not None:
+        print(f"ACC={metrics['acc']:.4f}  AUC={metrics['auc']:.4f}  AP={metrics['ap']:.4f}")
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(model, out)
+    print(f"模型已保存：{out}")
+
+
+if __name__ == "__main__":
+    main()

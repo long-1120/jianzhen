@@ -1,0 +1,138 @@
+# 接口契约（冻结）
+
+> 本文件在项目启动时定稿。任何字段变更须三人同步，并在 PR 说明中标注影响范围。
+> 变更记录追加在文末，不改动上文。
+
+## 1. AI 推理服务
+
+Base URL：`http://127.0.0.1:8001`
+
+### 1.1 健康检查
+
+```
+GET /health
+```
+
+响应：
+
+```json
+{ "status": "ok", "mode": "mock", "model": "resnet50", "version": "0.1.0" }
+```
+
+`mode` 取值：`mock`（未加载模型）或 `real`（已加载模型）。
+
+### 1.2 单图推理
+
+```
+POST /infer
+Content-Type: multipart/form-data
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| file | file | 是 | 待检测图像，支持 jpg/png/webp，单文件不超过 10MB |
+
+成功响应 `200`：
+
+```json
+{
+  "verdict": "fake",
+  "confidence": 0.93,
+  "score": 0.87,
+  "source_top3": [
+    { "name": "sdxl", "prob": 0.62 },
+    { "name": "sd15", "prob": 0.21 },
+    { "name": "midjourney", "prob": 0.08 }
+  ],
+  "elapsed_ms": 210,
+  "mode": "real",
+  "images": {
+    "heatmap": "data:image/png;base64,...",
+    "spectrum": "data:image/png;base64,...",
+    "residual": "data:image/png;base64,..."
+  }
+}
+```
+
+字段约定：
+
+| 字段 | 类型 | 取值范围 | 说明 |
+|---|---|---|---|
+| verdict | string | `real` / `fake` / `unknown` | `unknown` 表示置信度低于阈值，不建议直接采信 |
+| confidence | float | 0 ~ 1 | 判定置信度 |
+| score | float | 0 ~ 1 | 生成图得分，越大越可能是生成图 |
+| source_top3 | array | 长度 0 ~ 3 | 判定为 `fake` 时给出；按概率降序 |
+| elapsed_ms | int | >= 0 | 服务端推理耗时，不含网络 |
+| mode | string | `mock` / `real` | 便于前端区分演示数据 |
+| images | object | 三个 key 均可能为 null | base64 data URL，可直接放进 img 的 src |
+
+错误响应：
+
+| 状态码 | 场景 | 响应体 |
+|---|---|---|
+| 400 | 文件缺失、格式不支持、超过大小限制 | `{"detail": "具体原因"}` |
+| 500 | 推理异常 | `{"detail": "推理失败：具体原因"}` |
+
+### 1.3 批量推理（可选，M3 之后再实现）
+
+```
+POST /batch
+Content-Type: multipart/form-data
+```
+
+响应：
+
+```json
+{ "task_id": "20261129-001", "total": 20, "items": [ { "file": "a.jpg", "verdict": "fake", "confidence": 0.9 } ] }
+```
+
+## 2. Web 业务服务
+
+Base URL：`http://127.0.0.1:8080`
+
+### 2.1 页面
+
+| 路径 | 说明 |
+|---|---|
+| `/` | 检测页 |
+| `/batch` | 批量页（可选） |
+
+### 2.2 检测代理
+
+```
+POST /api/detect
+Content-Type: multipart/form-data
+file: <图片>
+```
+
+响应：**原样透传** AI 服务的 JSON 结构，不额外包装一层。Web 层只负责转发与记录，不改变字段。
+
+### 2.3 服务状态
+
+```
+GET /api/health
+```
+
+响应：
+
+```json
+{ "web": "ok", "ai": "ok", "ai_mode": "mock" }
+```
+
+若 AI 服务不可达，返回 `{"web":"ok","ai":"down","ai_mode":null}`，HTTP 状态码仍为 200，由前端提示。
+
+## 3. mock 模式约定
+
+AI 服务未找到 `ai/models/detector.joblib` 时进入 mock 模式，返回结构完整的假数据，其中：
+
+- `mode` 固定为 `mock`
+- `confidence` 使用固定值 `0.88`
+- `images` 使用服务端生成的真实频谱与残差图（由上传图计算），保证前端展示效果接近真实
+
+目的是让 Web 侧在模型未就绪时就能完成界面与联调。
+
+## 4. 变更记录
+
+| 日期 | 变更 | 提出人 | 影响 |
+|---|---|---|---|
+| 2026-11-22 | 初版冻结 | — | — |

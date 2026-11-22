@@ -1,0 +1,19 @@
+# 基础配置：路径、特征主干、判决阈值
+data_root: ai/data/raw
+cache_dir: out
+
+model_name: resnet50
+image_size: 224
+batch_size: 32
+threshold: 0.5
+
+# 生成器目录名，real 为真实图目录
+generators:
+  - real
+  - sd15
+  - sdxl
+  - midjourney
+
+service:
+  host: 127.0.0.1
+  port: 8001

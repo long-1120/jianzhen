@@ -1,0 +1,226 @@
+"""鉴真推理服务：严格执行 docs/api.md 中的字段契约。
+
+未找到 ai/models/detector.joblib 时进入 mock 模式：结构完整、可联调，其中频谱与
+残差仍由上传图真实计算，只有判决数值是占位值。
+"""
+
+import os
+import tempfile
+import time
+from pathlib import Path
+from typing import Optional
+
+import uvicorn
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+
+from src.explain import (
+    heatmap_data_url,
+    residual_data_url,
+    spectrum_data_url,
+)
+from src.features import extract, load_backbone
+from src.freq_branch import spectrum_feature
+from src.fusion import FusionDetector
+
+MODEL_NAME = "resnet50"
+VERSION = "0.1.0"
+THRESHOLD = 0.5
+CONFIDENCE_FLOOR = 0.6
+MAX_BYTES = 10 * 1024 * 1024
+ALLOWED_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+
+AI_DIR = Path(__file__).resolve().parents[1]
+DETECTOR_PATH = AI_DIR / "models" / "detector.joblib"
+
+app = FastAPI(title="鉴真推理服务")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# 运行时状态：mode 为 mock 或 real
+_state = {
+    "mode": "mock",
+    "fusion": None,
+    "tracer": None,
+    "backbone": None,
+    "threshold": THRESHOLD,
+}
+
+
+def _unpack_bundle(bundle):
+    """从 joblib 里取出融合判决器、溯源器与阈值，兼容常见的几种保存格式。"""
+    if isinstance(bundle, FusionDetector):
+        return bundle, None, THRESHOLD
+    if isinstance(bundle, dict):
+        threshold = float(bundle.get("threshold", THRESHOLD))
+        if "fusion" in bundle or "detector" in bundle:
+            fusion = bundle.get("fusion") or bundle.get("detector")
+            return fusion, bundle.get("tracer"), threshold
+        if "scaler_spatial" in bundle and "clf" in bundle:
+            fusion = FusionDetector()
+            fusion.scaler_spatial = bundle["scaler_spatial"]
+            fusion.scaler_freq = bundle.get("scaler_freq")
+            fusion.clf = bundle["clf"]
+            return fusion, bundle.get("tracer"), threshold
+    raise ValueError("detector.joblib 格式不符合约定")
+
+
+def _load_detector():
+    """启动时尝试加载模型；缺失或损坏时保持 mock 模式。"""
+    if not DETECTOR_PATH.is_file():
+        print(f"[提示] 未找到 {DETECTOR_PATH}，进入 mock 模式")
+        return
+    try:
+        import joblib
+
+        fusion, tracer, threshold = _unpack_bundle(joblib.load(DETECTOR_PATH))
+        if fusion is None:
+            raise ValueError("缺少融合判决器")
+        _state.update(
+            mode="real", fusion=fusion, tracer=tracer, threshold=threshold
+        )
+        print(f"[提示] 已加载模型：{DETECTOR_PATH}，阈值={threshold}")
+    except Exception as exc:
+        print(f"[警告] 模型加载失败，回退 mock 模式：{exc}")
+
+
+def _ensure_backbone():
+    if _state["backbone"] is None:
+        _state["backbone"] = load_backbone(MODEL_NAME)
+    return _state["backbone"]
+
+
+def _target_layer(model):
+    """取最后一个特征块作为 GradCAM 的目标层，取不到则返回 None。"""
+    for attr in ("layer4", "stages", "blocks"):
+        block = getattr(model, attr, None)
+        if block is None:
+            continue
+        try:
+            return block[-1]
+        except (TypeError, IndexError, KeyError):
+            continue
+    return None
+
+
+def _images(path, model=None, transform=None):
+    """基于当前这张上传图生成三路可视化。"""
+    target = _target_layer(model) if model is not None else None
+    return {
+        "heatmap": heatmap_data_url(path, model, transform, target),
+        "spectrum": spectrum_data_url(path),
+        "residual": residual_data_url(path),
+    }
+
+
+def _mock_payload(path, started):
+    return {
+        "verdict": "fake",
+        "confidence": 0.88,
+        "score": 0.87,
+        "source_top3": [
+            {"name": "sdxl", "prob": 0.62},
+            {"name": "sd15", "prob": 0.21},
+            {"name": "midjourney", "prob": 0.08},
+        ],
+        "elapsed_ms": int(round((time.perf_counter() - started) * 1000)),
+        "mode": "mock",
+        "images": _images(path),
+    }
+
+
+def _real_payload(path, started):
+    backbone = _ensure_backbone()
+    model, transform = backbone
+
+    Xs, ok = extract([str(path)], MODEL_NAME, backbone=backbone)
+    if not ok:
+        raise RuntimeError("无法从上传图片提取空域特征")
+    freq = spectrum_feature(path).reshape(1, -1)
+
+    score = float(_state["fusion"].score(Xs, freq)[0])
+    is_fake = score >= _state["threshold"]
+    confidence = score if is_fake else 1.0 - score
+
+    if confidence < CONFIDENCE_FLOOR:
+        verdict = "unknown"
+    else:
+        verdict = "fake" if is_fake else "real"
+
+    source_top3 = []
+    if verdict == "fake" and _state["tracer"] is not None:
+        source_top3 = _state["tracer"].predict_top3(Xs[0])
+
+    return {
+        "verdict": verdict,
+        "confidence": round(confidence, 4),
+        "score": round(score, 4),
+        "source_top3": source_top3,
+        "elapsed_ms": int(round((time.perf_counter() - started) * 1000)),
+        "mode": "real",
+        "images": _images(path, model, transform),
+    }
+
+
+def _infer_path(path):
+    started = time.perf_counter()
+    if _state["mode"] == "mock" or _state["fusion"] is None:
+        return _mock_payload(path, started)
+    return _real_payload(path, started)
+
+
+@app.get("/health")
+def health():
+    return {
+        "status": "ok",
+        "mode": _state["mode"],
+        "model": MODEL_NAME,
+        "version": VERSION,
+    }
+
+
+@app.post("/infer")
+async def infer(file: Optional[UploadFile] = File(default=None)):
+    if file is None:
+        raise HTTPException(status_code=400, detail="缺少文件字段 file")
+
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in ALLOWED_SUFFIXES:
+        raise HTTPException(
+            status_code=400, detail="不支持的图片格式：仅支持 jpg/jpeg/png/webp"
+        )
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    if len(data) > MAX_BYTES:
+        raise HTTPException(status_code=400, detail="图片超过 10MB 大小限制")
+
+    tmp_path = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(suffix=suffix)
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        tmp_path.write_bytes(data)
+        return _infer_path(tmp_path)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"推理失败：{exc}")
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"[警告] 临时文件删除失败：{tmp_path}（{exc}）")
+
+
+_load_detector()
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=8001)

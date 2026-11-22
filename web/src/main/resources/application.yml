@@ -1,0 +1,14 @@
+server:
+  port: 8080
+
+spring:
+  servlet:
+    multipart:
+      # 单文件与整个请求均限制为 10MB，与推理服务保持一致
+      max-file-size: 10MB
+      max-request-size: 10MB
+
+ai:
+  service:
+    # Python FastAPI 推理服务地址
+    url: http://127.0.0.1:8001

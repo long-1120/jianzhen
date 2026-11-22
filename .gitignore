@@ -1,0 +1,32 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ---- 数据与模型（不入库）----
+ai/data/
+ai/models/
+out/
+*.npy
+*.npz
+*.pt
+*.pth
+*.onnx
+*.joblib
+
+# ---- Java ----
+web/target/
+*.class
+*.jar
+.idea/
+*.iml
+.mvn/
+
+# ---- 系统 ----
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*

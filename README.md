@@ -1,0 +1,100 @@
+# 鉴真 · AI 生成图像检测与生成模型溯源
+
+一个可离线运行的生成图像检测系统。输入一张图像，输出真实性判定、生成器溯源候选，以及三类可视化依据（伪影热力图、频域幅度谱、高通残差图）。
+
+## 架构
+
+```
+浏览器
+  │  HTTP :8080
+  ▼
+web (Spring Boot)          ← 页面、上传、记录、报告
+  │  HTTP :8001 /infer
+  ▼
+ai  (Python FastAPI)       ← 推理、判决、溯源、可视化
+```
+
+两个服务通过 `docs/api.md` 中冻结的接口通信，可独立开发。
+
+## 目录
+
+```
+jianzhen/
+├─ docs/          接口契约、实验记录
+├─ ai/            Python 推理与实验代码
+├─ web/           Spring Boot 前端与业务层
+└─ scripts/       数据下载、一键启动
+```
+
+## 快速开始
+
+### 1. AI 服务（Python 3.10+）
+
+```bash
+cd ai
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python -m uvicorn service.main:app --host 127.0.0.1 --port 8001
+```
+
+浏览器打开 `http://127.0.0.1:8001/docs` 可看到接口文档。
+
+未放置训练好的模型时，服务会进入 **mock 模式**：返回固定结构的假结果，前端可以立即联调。
+
+### 2. Web 服务（JDK 17 + Maven）
+
+```bash
+cd web
+mvn -DskipTests package
+java -jar target/jianzhen-web-1.0.0.jar
+```
+
+浏览器打开 `http://127.0.0.1:8080`。
+
+### 3. 一键启动（Windows）
+
+```bat
+scripts\start_all.bat
+```
+
+## 数据准备
+
+数据统一放到 `ai/data/raw/<目录名>/`，目录名即生成器名，真实图目录命名为 `real`：
+
+```
+ai/data/raw/
+├─ real/        真实照片
+├─ sd15/        Stable Diffusion 1.5
+├─ sdxl/        Stable Diffusion XL
+└─ midjourney/  Midjourney
+```
+
+下载说明见 `scripts/download_data.ps1`。**数据与模型权重不入库**。
+
+## 常用命令
+
+```bash
+cd ai
+
+# 单图频谱与残差可视化
+python -m src.freq_branch --img data/raw/real/001.jpg --out out/
+
+# 提取特征并缓存
+python -m src.features --root data/raw --model resnet50 --out out/feat_resnet50
+
+# 训练线性探针并评测
+python -m src.probe --feat out/feat_resnet50.npz --out models/probe.joblib
+
+# 留一生成器泛化实验（核心）
+python -m src.eval_loo --root data/raw --model resnet50 --out out/loo.csv
+
+# 导出 ONNX 并量化
+python -m src.export_onnx --model resnet50 --out models/backbone.onnx
+```
+
+## 提交前检查
+
+- 仓库与代码中不得出现姓名、学号、学院等身份信息
+- 打包源码时删除 `.git` 目录
+- 材料中注明数据来源与 AI 工具使用情况

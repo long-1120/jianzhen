@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>鉴真 · AI 生成图像检测</title>
+<style>
+  :root {
+    --bg: #f2f5f8;
+    --card: #ffffff;
+    --ink: #1f2937;
+    --ink-soft: #5b6776;
+    --line: #e3e8ef;
+    --accent: #2f6fed;
+    --ok: #1f9d63;
+    --bad: #d94848;
+    --warn: #d99a1b;
+    --radius: 14px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 15px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* 顶部深色标题栏 */
+  .topbar {
+    background: linear-gradient(135deg, #182533 0%, #25394e 100%);
+    color: #ffffff;
+    box-shadow: 0 2px 14px rgba(17, 28, 40, 0.28);
+  }
+
+  .topbar-inner {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 18px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .brand { display: flex; align-items: center; gap: 14px; }
+
+  .brand-mark {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.26);
+    flex: none;
+  }
+
+  .brand h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: 0.5px; }
+
+  .brand p { margin: 2px 0 0; font-size: 12.5px; color: rgba(255, 255, 255, 0.7); }
+
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    max-width: 100%;
+  }
+
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #94a3b8; flex: none; }
+  .dot.ok { background: #35d07f; box-shadow: 0 0 0 3px rgba(53, 208, 127, 0.22); }
+  .dot.down { background: #ff6b6b; box-shadow: 0 0 0 3px rgba(255, 107, 107, 0.22); }
+  .dot.pending { animation: pulse 1.2s ease-in-out infinite; }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+
+  .container { max-width: 1040px; margin: 24px auto 0; padding: 0 24px 40px; }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 24px;
+    margin-bottom: 18px;
+    box-shadow: 0 1px 3px rgba(23, 42, 68, 0.06), 0 8px 24px rgba(23, 42, 68, 0.05);
+  }
+
+  .card-title { margin: 0 0 16px; font-size: 16px; font-weight: 600; }
+
+  /* 上传区 */
+  .dropzone {
+    border: 2px dashed #c7d2e0;
+    border-radius: 12px;
+    background: #fbfcfe;
+    padding: 26px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .18s ease, background-color .18s ease, box-shadow .18s ease;
+    outline: none;
+  }
+
+  .dropzone:hover, .dropzone:focus-visible { border-color: var(--accent); background: #f5f9ff; }
+  .dropzone.dragover {
+    border-color: var(--accent);
+    background: #eef5ff;
+    box-shadow: inset 0 0 0 3px rgba(47, 111, 237, 0.1);
+  }
+
+  .dz-icon { font-size: 30px; color: #9aa8b8; line-height: 1; margin-bottom: 8px; }
+  .dz-main { margin: 0; font-size: 15px; color: var(--ink); }
+  .dz-hint { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-soft); }
+
+  .dz-preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    text-align: left;
+    flex-wrap: wrap;
+  }
+
+  .dz-preview img {
+    max-width: 260px;
+    max-height: 200px;
+    width: auto;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: #f7f9fc;
+    object-fit: contain;
+  }
+
+  .dz-meta { min-width: 0; }
+  .file-name { margin: 0; font-weight: 600; word-break: break-all; }
+  .file-hint { margin: 4px 0 0; font-size: 12.5px; color: var(--ink-soft); }
+
+  .actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+
+  .btn-primary, .btn-ghost {
+    border-radius: 10px;
+    padding: 10px 22px;
+    font-size: 14.5px;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease, opacity .15s ease;
+  }
+
+  .btn-primary { background: var(--accent); border: 1px solid var(--accent); color: #fff; font-weight: 600; }
+  .btn-primary:hover:not(:disabled) { background: #255dcb; border-color: #255dcb; }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .btn-ghost { background: #fff; border: 1px solid #cbd5e1; color: var(--ink-soft); }
+  .btn-ghost:hover:not(:disabled) { border-color: #94a3b8; color: var(--ink); }
+  .btn-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .btn-primary.loading::after {
+    content: "";
+    display: inline-block;
+    width: 13px;
+    height: 13px;
+    margin-left: 8px;
+    vertical-align: -2px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.45);
+    border-top-color: #ffffff;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .action-hint { font-size: 12.5px; color: var(--ink-soft); }
+
+  .error-box {
+    background: #fdf1f1;
+    border: 1px solid #f0c8c8;
+    color: #b73333;
+    border-radius: 10px;
+    padding: 12px 16px;
+    margin-bottom: 18px;
+    font-size: 14px;
+  }
+
+  /* 结果区 */
+  .verdict-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 18px;
+    border-radius: 999px;
+    font-size: 15px;
+    font-weight: 600;
+    border: 1px solid transparent;
+  }
+
+  .badge-real { background: rgba(31, 157, 99, 0.1); color: #167a4c; border-color: rgba(31, 157, 99, 0.4); }
+  .badge-fake { background: rgba(217, 72, 72, 0.1); color: #b73333; border-color: rgba(217, 72, 72, 0.4); }
+  .badge-unknown { background: rgba(217, 154, 27, 0.12); color: #96690d; border-color: rgba(217, 154, 27, 0.45); }
+
+  .tag {
+    font-size: 12px;
+    color: var(--ink-soft);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 3px 10px;
+  }
+
+  .elapsed { font-size: 12.5px; color: var(--ink-soft); }
+
+  .confidence-block { margin-top: 18px; }
+
+  .confidence-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 13.5px;
+    color: var(--ink-soft);
+  }
+
+  .confidence-head strong { font-size: 18px; color: var(--ink); }
+
+  .progress {
+    height: 10px;
+    border-radius: 999px;
+    background: #eef1f6;
+    overflow: hidden;
+    margin-top: 6px;
+  }
+
+  .progress-inner {
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    background: #8fa8c8;
+    transition: width .55s ease;
+  }
+
+  .progress-inner.level-real { background: linear-gradient(90deg, #43b97f, #1f9d63); }
+  .progress-inner.level-fake { background: linear-gradient(90deg, #ec7272, #d94848); }
+  .progress-inner.level-unknown { background: linear-gradient(90deg, #e8b84b, #d99a1b); }
+
+  .section { margin-top: 24px; }
+  .section-title { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--ink); }
+
+  .source-list { display: flex; flex-direction: column; gap: 10px; }
+
+  .source-row { display: flex; align-items: center; gap: 12px; }
+
+  .source-name {
+    width: 110px;
+    flex: none;
+    font-size: 13.5px;
+    color: var(--ink-soft);
+    text-align: right;
+    word-break: break-word;
+  }
+
+  .source-track { flex: 1; height: 22px; border-radius: 6px; background: #f1f4f9; overflow: hidden; }
+
+  .source-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 6px;
+    background: linear-gradient(90deg, #7ea4ee, #2f6fed);
+    transition: width .6s ease;
+  }
+
+  .source-value {
+    width: 64px;
+    flex: none;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+
+  .empty-hint { margin: 0; font-size: 13px; color: var(--ink-soft); }
+
+  .evidence-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+
+  .evidence { margin: 0; }
+  .evidence figcaption { font-size: 12.5px; color: var(--ink-soft); margin-bottom: 6px; }
+
+  .img-wrap {
+    aspect-ratio: 4 / 3;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: #f7f9fc;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  .img-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+  .img-empty { font-size: 13px; color: #9aa8b8; }
+
+  [hidden] { display: none !important; }
+
+  .disclaimer { margin: 26px 0 8px; text-align: center; font-size: 12px; color: #8b95a5; }
+
+  @media (max-width: 720px) {
+    .topbar-inner { padding: 14px 18px; }
+    .container { padding: 0 18px 32px; }
+    .card { padding: 18px; }
+    .evidence-grid { grid-template-columns: 1fr; }
+    .source-name { width: 84px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">鉴</span>
+      <div>
+        <h1>鉴真 · AI 生成图像检测</h1>
+        <p>图像真伪判别与生成模型溯源</p>
+      </div>
+    </div>
+    <div class="status" aria-live="polite">
+      <span class="dot pending" id="statusDot"></span>
+      <span id="statusText">正在检查 AI 服务状态…</span>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+
+  <section class="card">
+    <h2 class="card-title">上传图像</h2>
+
+    <div class="dropzone" id="dropZone" role="button" tabindex="0" aria-label="点击选择或拖拽上传图片">
+      <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp" hidden>
+      <div class="dz-empty" id="dzEmpty">
+        <div class="dz-icon" aria-hidden="true">+</div>
+        <p class="dz-main">点击选择图片，或拖拽到此处</p>
+        <p class="dz-hint">支持 JPG / PNG / WEBP，单张不超过 10MB</p>
+      </div>
+      <div class="dz-preview" id="dzPreview" hidden>
+        <img id="thumb" alt="待检测图片预览">
+        <div class="dz-meta">
+          <p class="file-name" id="fileName"></p>
+          <p class="file-hint" id="fileSize"></p>
+        </div>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="btn-primary" id="detectBtn" type="button" disabled>开始检测</button>
+      <button class="btn-ghost" id="resetBtn" type="button" disabled>清除</button>
+      <span class="action-hint" id="actionHint"></span>
+    </div>
+  </section>
+
+  <div class="error-box" id="errorBox" role="alert" hidden></div>
+
+  <section class="card" id="resultCard" hidden>
+    <h2 class="card-title">检测结果</h2>
+
+    <div class="verdict-row">
+      <span class="badge" id="verdictBadge">—</span>
+      <span class="tag" id="modeTag" hidden></span>
+      <span class="elapsed" id="elapsed"></span>
+    </div>
+
+    <div class="confidence-block">
+      <div class="confidence-head">
+        <span>置信度</span>
+        <strong id="confidenceValue">—</strong>
+      </div>
+      <div class="progress" role="progressbar" aria-label="判定置信度" aria-valuemin="0" aria-valuemax="100">
+        <div class="progress-inner" id="confidenceBar"></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h3 class="section-title">溯源候选（Top 3）</h3>
+      <div class="source-list" id="sourceList"></div>
+    </div>
+
+    <div class="section">
+      <h3 class="section-title">判定依据</h3>
+      <div class="evidence-grid">
+        <figure class="evidence">
+          <figcaption>热力图（模型关注区域）</figcaption>
+          <div class="img-wrap">
+            <img id="img-heatmap" alt="热力图" hidden>
+            <span class="img-empty" id="empty-heatmap">暂不可用</span>
+          </div>
+        </figure>
+        <figure class="evidence">
+          <figcaption>频谱图</figcaption>
+          <div class="img-wrap">
+            <img id="img-spectrum" alt="频谱图" hidden>
+            <span class="img-empty" id="empty-spectrum">暂不可用</span>
+          </div>
+        </figure>
+        <figure class="evidence">
+          <figcaption>残差图</figcaption>
+          <div class="img-wrap">
+            <img id="img-residual" alt="残差图" hidden>
+            <span class="img-empty" id="empty-residual">暂不可用</span>
+          </div>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <footer class="disclaimer">检测结果为技术辅助线索，不构成鉴定结论，请结合人工复核使用。</footer>
+</main>
+
+<script>
+(function () {
+  'use strict';
+
+  var MAX_BYTES = 10 * 1024 * 1024;
+  var ALLOWED_EXT = ['jpg', 'jpeg', 'png', 'webp'];
+
+  // 三种判决对应的徽标、进度条样式
+  var VERDICT_MAP = {
+    real: { text: '真实拍摄', cls: 'badge-real', level: 'level-real' },
+    fake: { text: 'AI 生成', cls: 'badge-fake', level: 'level-fake' },
+    unknown: { text: '结果不可信', cls: 'badge-unknown', level: 'level-unknown' }
+  };
+
+  var state = { file: null, previewUrl: null, busy: false };
+
+  var els = {
+    statusDot: document.getElementById('statusDot'),
+    statusText: document.getElementById('statusText'),
+    dropZone: document.getElementById('dropZone'),
+    dzEmpty: document.getElementById('dzEmpty'),
+    dzPreview: document.getElementById('dzPreview'),
+    thumb: document.getElementById('thumb'),
+    fileName: document.getElementById('fileName'),
+    fileSize: document.getElementById('fileSize'),
+    fileInput: document.getElementById('fileInput'),
+    detectBtn: document.getElementById('detectBtn'),
+    resetBtn: document.getElementById('resetBtn'),
+    actionHint: document.getElementById('actionHint'),
+    errorBox: document.getElementById('errorBox'),
+    resultCard: document.getElementById('resultCard'),
+    verdictBadge: document.getElementById('verdictBadge'),
+    modeTag: document.getElementById('modeTag'),
+    elapsed: document.getElementById('elapsed'),
+    confidenceValue: document.getElementById('confidenceValue'),
+    confidenceBar: document.getElementById('confidenceBar'),
+    sourceList: document.getElementById('sourceList')
+  };
+
+  /* ---------- 通用提示 ---------- */
+
+  function setStatus(kind, text) {
+    els.statusDot.className = 'dot' + (kind ? ' ' + kind : '');
+    els.statusText.textContent = text;
+  }
+
+  function showError(message) {
+    els.errorBox.textContent = message;
+    els.errorBox.hidden = false;
+  }
+
+  function clearError() {
+    els.errorBox.textContent = '';
+    els.errorBox.hidden = true;
+  }
+
+  function humanError(err) {
+    if (!err) return '请求失败，请稍后重试';
+    if (err instanceof TypeError) return '网络异常，无法连接检测服务，请确认后端已启动';
+    var msg = String(err.message || '');
+    if (!msg || /Failed to fetch|NetworkError|Load failed/i.test(msg)) {
+      return '网络异常，无法连接检测服务，请确认后端已启动';
+    }
+    return msg;
+  }
+
+  /* ---------- 健康检查 ---------- */
+
+  function checkHealth() {
+    setStatus('pending', '正在检查 AI 服务状态…');
+    fetch('/api/health', { cache: 'no-store' })
+      .then(function (res) {
+        return res.json().catch(function () { return null; });
+      })
+      .then(function (data) {
+        if (!data || data.ai !== 'ok') {
+          setStatus('down', 'AI 服务：down（请先启动推理服务）');
+          return;
+        }
+        if (data.ai_mode === 'mock') {
+          setStatus('ok', 'AI 服务：ok（当前为 mock 演示模式，模型未加载）');
+        } else if (data.ai_mode === 'real') {
+          setStatus('ok', 'AI 服务：ok（真实模型已加载）');
+        } else {
+          setStatus('ok', 'AI 服务：ok');
+        }
+      })
+      .catch(function () {
+        setStatus('down', 'AI 服务：down（无法连接 Web 服务）');
+      });
+  }
+
+  /* ---------- 文件选择与校验 ---------- */
+
+  function extOf(name) {
+    if (!name) return '';
+    var idx = name.lastIndexOf('.');
+    return idx >= 0 ? name.slice(idx + 1).toLowerCase() : '';
+  }
+
+  function validateFile(file) {
+    if (!file) return '未选择文件';
+    if (ALLOWED_EXT.indexOf(extOf(file.name)) < 0) {
+      return '格式不支持：仅支持 JPG / PNG / WEBP';
+    }
+    if (file.size > MAX_BYTES) return '图片超过 10MB 大小限制';
+    if (file.size === 0) return '文件内容为空，请重新选择';
+    return '';
+  }
+
+  function formatSize(bytes) {
+    if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+    if (bytes >= 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return bytes + ' B';
+  }
+
+  function setFile(file) {
+    clearError();
+    var problem = validateFile(file);
+    if (problem) {
+      showError(problem);
+      return;
+    }
+
+    if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
+    state.file = file;
+    state.previewUrl = URL.createObjectURL(file);
+
+    els.thumb.src = state.previewUrl;
+    els.fileName.textContent = file.name;
+    els.fileSize.textContent = formatSize(file.size);
+    els.dzEmpty.hidden = true;
+    els.dzPreview.hidden = false;
+
+    els.detectBtn.disabled = false;
+    els.resetBtn.disabled = false;
+    els.actionHint.textContent = '图片已就绪，点击「开始检测」';
+
+    hideResult();
+  }
+
+  function resetAll() {
+    if (state.busy) return;
+    if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
+    state.file = null;
+    state.previewUrl = null;
+
+    els.thumb.removeAttribute('src');
+    els.dzPreview.hidden = true;
+    els.dzEmpty.hidden = false;
+    els.fileInput.value = '';
+    els.detectBtn.disabled = true;
+    els.resetBtn.disabled = true;
+    els.actionHint.textContent = '';
+
+    clearError();
+    hideResult();
+  }
+
+  /* ---------- 结果渲染 ---------- */
+
+  function setEvidence(key, dataUrl) {
+    var img = document.getElementById('img-' + key);
+    var empty = document.getElementById('empty-' + key);
+    if (!img || !empty) return;
+
+    if (typeof dataUrl === 'string' && dataUrl.length > 0) {
+      img.removeAttribute('hidden');
+      img.src = dataUrl;
+      empty.hidden = true;
+    } else {
+      img.hidden = true;
+      img.removeAttribute('src');
+      empty.hidden = false;
+    }
+  }
+
+  function hideResult() {
+    els.resultCard.hidden = true;
+    els.verdictBadge.className = 'badge';
+    els.verdictBadge.textContent = '—';
+    els.modeTag.hidden = true;
+    els.modeTag.textContent = '';
+    els.elapsed.textContent = '';
+    els.confidenceValue.textContent = '—';
+    els.confidenceBar.className = 'progress-inner';
+    els.confidenceBar.style.width = '0%';
+    els.sourceList.textContent = '';
+    setEvidence('heatmap', null);
+    setEvidence('spectrum', null);
+    setEvidence('residual', null);
+  }
+
+  function renderSources(list) {
+    els.sourceList.textContent = '';
+    var items = Array.isArray(list) ? list.slice(0, 3) : [];
+
+    if (!items.length) {
+      var hint = document.createElement('p');
+      hint.className = 'empty-hint';
+      hint.textContent = '本次结果未给出溯源候选（仅判定为 AI 生成时提供）。';
+      els.sourceList.appendChild(hint);
+      return;
+    }
+
+    items.forEach(function (item) {
+      var name = item && item.name ? String(item.name) : '未知来源';
+      var prob = Number(item && item.prob);
+      if (!isFinite(prob)) prob = 0;
+      prob = Math.min(Math.max(prob, 0), 1);
+
+      var row = document.createElement('div');
+      row.className = 'source-row';
+
+      var nameEl = document.createElement('span');
+      nameEl.className = 'source-name';
+      nameEl.textContent = name;
+
+      var track = document.createElement('div');
+      track.className = 'source-track';
+      var fill = document.createElement('div');
+      fill.className = 'source-fill';
+      fill.style.width = '0%';
+      track.appendChild(fill);
+
+      var valueEl = document.createElement('span');
+      valueEl.className = 'source-value';
+      valueEl.textContent = (prob * 100).toFixed(1) + '%';
+
+      row.appendChild(nameEl);
+      row.appendChild(track);
+      row.appendChild(valueEl);
+      els.sourceList.appendChild(row);
+
+      // 下一帧再设置宽度，触发过渡动画
+      requestAnimationFrame(function () {
+        fill.style.width = (prob * 100).toFixed(1) + '%';
+      });
+    });
+  }
+
+  function renderResult(data) {
+    els.resultCard.hidden = false;
+
+    var verdict = data && typeof data.verdict === 'string'
+      ? data.verdict.toLowerCase() : '';
+    var meta = VERDICT_MAP[verdict] || VERDICT_MAP.unknown;
+
+    els.verdictBadge.className = 'badge ' + meta.cls;
+    els.verdictBadge.textContent = meta.text;
+
+    if (data && data.mode) {
+      els.modeTag.hidden = false;
+      els.modeTag.textContent = data.mode === 'mock'
+        ? '演示模式 mock'
+        : '模式 ' + data.mode;
+    } else {
+      els.modeTag.hidden = true;
+      els.modeTag.textContent = '';
+    }
+
+    if (data && typeof data.elapsed_ms === 'number' && isFinite(data.elapsed_ms)) {
+      els.elapsed.textContent = '推理耗时 ' + Math.round(data.elapsed_ms) + ' ms';
+    } else {
+      els.elapsed.textContent = '';
+    }
+
+    var confidence = Number(data && data.confidence);
+    if (!isFinite(confidence)) confidence = 0;
+    confidence = Math.min(Math.max(confidence, 0), 1);
+    var percent = confidence * 100;
+
+    els.confidenceValue.textContent = percent.toFixed(1) + '%';
+    els.confidenceBar.className = 'progress-inner ' + meta.level;
+    els.confidenceBar.style.width = '0%';
+    requestAnimationFrame(function () {
+      els.confidenceBar.style.width = percent.toFixed(1) + '%';
+    });
+
+    renderSources(data && data.source_top3);
+
+    var images = (data && data.images) || {};
+    setEvidence('heatmap', images.heatmap);
+    setEvidence('spectrum', images.spectrum);
+    setEvidence('residual', images.residual);
+  }
+
+  /* ---------- 检测请求 ---------- */
+
+  function setBusy(busy) {
+    state.busy = busy;
+    els.detectBtn.disabled = busy || !state.file;
+    els.resetBtn.disabled = busy || !state.file;
+    els.detectBtn.classList.toggle('loading', busy);
+    els.detectBtn.textContent = busy ? '检测中…' : '开始检测';
+    if (busy) {
+      els.actionHint.textContent = '正在请求推理服务，请稍候…';
+    } else {
+      els.actionHint.textContent = state.file ? '图片已就绪，点击「开始检测」' : '';
+    }
+  }
+
+  function startDetect() {
+    if (state.busy || !state.file) return;
+
+    var file = state.file;
+    clearError();
+    setBusy(true);
+
+    var form = new FormData();
+    form.append('file', file, file.name);
+
+    fetch('/api/detect', { method: 'POST', body: form })
+      .then(function (res) {
+        return res.text().then(function (text) {
+          var data = null;
+          if (text) {
+            try { data = JSON.parse(text); } catch (e) { data = null; }
+          }
+
+          if (!res.ok) {
+            var detail = data && typeof data.detail === 'string' && data.detail
+              ? data.detail
+              : '检测失败（HTTP ' + res.status + '）';
+            throw new Error(detail);
+          }
+          if (!data) throw new Error('检测服务返回内容无法解析');
+          return data;
+        });
+      })
+      .then(function (data) {
+        renderResult(data);
+        els.resultCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      })
+      .catch(function (err) {
+        showError(humanError(err));
+      })
+      .finally(function () {
+        setBusy(false);
+      });
+  }
+
+  /* ---------- 事件绑定 ---------- */
+
+  els.dropZone.addEventListener('click', function () {
+    if (!state.busy) els.fileInput.click();
+  });
+
+  els.dropZone.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      if (!state.busy) els.fileInput.click();
+    }
+  });
+
+  ['dragenter', 'dragover'].forEach(function (evt) {
+    els.dropZone.addEventListener(evt, function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!state.busy) els.dropZone.classList.add('dragover');
+    });
+  });
+
+  ['dragleave', 'dragend'].forEach(function (evt) {
+    els.dropZone.addEventListener(evt, function (e) {
+      e.preventDefault();
+      els.dropZone.classList.remove('dragover');
+    });
+  });
+
+  els.dropZone.addEventListener('drop', function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    els.dropZone.classList.remove('dragover');
+    if (state.busy) return;
+    var files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length) setFile(files[0]);
+  });
+
+  els.fileInput.addEventListener('change', function () {
+    var files = els.fileInput.files;
+    if (files && files.length) setFile(files[0]);
+    els.fileInput.value = '';
+  });
+
+  els.detectBtn.addEventListener('click', startDetect);
+
+  els.resetBtn.addEventListener('click', function () {
+    if (!state.busy) resetAll();
+  });
+
+  // 依据图加载失败时退回占位提示
+  ['heatmap', 'spectrum', 'residual'].forEach(function (key) {
+    var img = document.getElementById('img-' + key);
+    var empty = document.getElementById('empty-' + key);
+    if (!img || !empty) return;
+    img.addEventListener('error', function () {
+      img.hidden = true;
+      empty.hidden = false;
+    });
+  });
+
+  // 页面加载即检查 AI 服务状态
+  checkHealth();
+})();
+</script>
+</body>
+</html>
