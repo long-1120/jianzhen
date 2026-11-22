@@ -22,7 +22,7 @@ ai  (Python FastAPI)       ← 推理、判决、溯源、可视化
 
 ```
 jianzhen/
-├─ docs/          项目背景、接口契约、分工与协作约定
+├─ docs/          项目背景、数据来源、AI 工具声明、接口契约、分工
 ├─ ai/            Python 推理与实验代码
 ├─ web/           Spring Boot 前端与业务层
 └─ scripts/       数据下载、一键启动
@@ -88,6 +88,12 @@ python -m src.features --root data/raw --model resnet50 --out out/feat_resnet50
 # 训练线性探针并评测
 python -m src.probe --feat out/feat_resnet50.npz --out models/probe.joblib
 
+# 批量提取频域特征（按空域缓存对齐，保证两路逐行一致）
+python -m src.freq_features --align out/feat_resnet50.npz --out out/freq_resnet50.npz
+
+# 训练融合判决器（直接产出服务端约定的模型文件）
+python -m src.fusion --spatial out/feat_resnet50.npz --freq out/freq_resnet50.npz --out models/detector.joblib
+
 # 留一生成器泛化实验（核心）
 python -m src.eval_loo --root data/raw --model resnet50 --out out/loo.csv
 
@@ -99,7 +105,8 @@ python -m src.export_onnx --model resnet50 --out models/backbone.onnx
 
 - 仓库与代码中不得出现姓名、学号、学院等身份信息
 - 打包源码时删除 `.git` 目录
-- 材料中注明数据来源与 AI 工具使用情况
+- 材料中注明数据来源与 AI 工具使用情况，见 [docs/data.md](docs/data.md)、[docs/ai-tools.md](docs/ai-tools.md)
+- 当前 `/batch` 批量接口仅在契约中预留，尚未实现（M3 之后视进度决定）
 
 ## 团队协作
 

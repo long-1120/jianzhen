@@ -31,7 +31,10 @@ MAX_BYTES = 10 * 1024 * 1024
 ALLOWED_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
 
 AI_DIR = Path(__file__).resolve().parents[1]
-DETECTOR_PATH = AI_DIR / "models" / "detector.joblib"
+DETECTOR_CANDIDATES = [
+    AI_DIR / "models" / "detector.joblib",
+    AI_DIR / "models" / "fusion.joblib",
+]
 
 app = FastAPI(title="鉴真推理服务")
 app.add_middleware(
@@ -71,19 +74,21 @@ def _unpack_bundle(bundle):
 
 def _load_detector():
     """启动时尝试加载模型；缺失或损坏时保持 mock 模式。"""
-    if not DETECTOR_PATH.is_file():
-        print(f"[提示] 未找到 {DETECTOR_PATH}，进入 mock 模式")
+    detector_path = next((p for p in DETECTOR_CANDIDATES if p.is_file()), None)
+    if detector_path is None:
+        wanted = " 或 ".join(str(p) for p in DETECTOR_CANDIDATES)
+        print(f"[提示] 未找到 {wanted}，进入 mock 模式")
         return
     try:
         import joblib
 
-        fusion, tracer, threshold = _unpack_bundle(joblib.load(DETECTOR_PATH))
+        fusion, tracer, threshold = _unpack_bundle(joblib.load(detector_path))
         if fusion is None:
             raise ValueError("缺少融合判决器")
         _state.update(
             mode="real", fusion=fusion, tracer=tracer, threshold=threshold
         )
-        print(f"[提示] 已加载模型：{DETECTOR_PATH}，阈值={threshold}")
+        print(f"[提示] 已加载模型：{detector_path}，阈值={threshold}")
     except Exception as exc:
         print(f"[警告] 模型加载失败，回退 mock 模式：{exc}")
 
