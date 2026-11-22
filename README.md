@@ -2,6 +2,8 @@
 
 一个可离线运行的生成图像检测系统。输入一张图像，输出真实性判定、生成器溯源候选，以及三类可视化依据（伪影热力图、频域幅度谱、高通残差图）。
 
+项目背景、要解决的问题、功能边界见 [docs/overview.md](docs/overview.md)。
+
 ## 架构
 
 ```
@@ -20,7 +22,7 @@ ai  (Python FastAPI)       ← 推理、判决、溯源、可视化
 
 ```
 jianzhen/
-├─ docs/          接口契约、实验记录
+├─ docs/          项目背景、接口契约、分工与协作约定
 ├─ ai/            Python 推理与实验代码
 ├─ web/           Spring Boot 前端与业务层
 └─ scripts/       数据下载、一键启动
@@ -98,3 +100,7 @@ python -m src.export_onnx --model resnet50 --out models/backbone.onnx
 - 仓库与代码中不得出现姓名、学号、学院等身份信息
 - 打包源码时删除 `.git` 目录
 - 材料中注明数据来源与 AI 工具使用情况
+
+## 团队协作
+
+分工、里程碑与协作规则见 [docs/tasks.md](docs/tasks.md)；接口约定见 [docs/api.md](docs/api.md)。
