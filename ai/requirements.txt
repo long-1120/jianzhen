@@ -1,0 +1,17 @@
+fastapi
+uvicorn[standard]
+python-multipart
+numpy
+opencv-python
+scikit-learn
+timm
+torch
+torchvision
+pillow
+pyyaml
+joblib
+onnx
+onnxruntime
+
+# 可选：如需使用 OpenCLIP 特征，取消下一行注释
+# open_clip_torch

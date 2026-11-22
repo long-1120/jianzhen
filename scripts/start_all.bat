@@ -1,0 +1,55 @@
+@echo off
+chcp 65001 >nul
+setlocal
+
+title 鉴真 - 一键启动
+
+echo ============================================
+echo   鉴真 · AI 生成图像检测  一键启动
+echo ============================================
+echo.
+
+echo [1/4] 检查端口占用情况...
+netstat -ano | findstr /C:":8001 " | findstr /C:"LISTENING" >nul
+if not errorlevel 1 (
+    echo [错误] 端口 8001 已被占用，请先关闭占用该端口的进程后重试。
+    goto :fail
+)
+netstat -ano | findstr /C:":8080 " | findstr /C:"LISTENING" >nul
+if not errorlevel 1 (
+    echo [错误] 端口 8080 已被占用，请先关闭占用该端口的进程后重试。
+    goto :fail
+)
+echo       端口 8001 / 8080 均空闲。
+echo.
+
+echo [2/4] 启动 Python 推理服务（端口 8001）...
+start "ai" /d "%~dp0..\ai" cmd /k python -m uvicorn service.main:app --host 127.0.0.1 --port 8001
+echo       已在新窗口启动，等待 3 秒...
+timeout /t 3 /nobreak >nul
+echo.
+
+echo [3/4] 检查 Web 端构建产物...
+if not exist "%~dp0..\web\target\jianzhen-web-1.0.0.jar" (
+    echo [错误] 未找到 web\target\jianzhen-web-1.0.0.jar
+    echo         请先进入 web 目录执行：mvn -DskipTests package
+    goto :fail
+)
+echo       构建产物存在。
+echo.
+
+echo [4/4] 启动 Java Web 服务（端口 8080）...
+start "web" /d "%~dp0..\web" cmd /k java -jar target\jianzhen-web-1.0.0.jar
+echo.
+
+echo 启动完成，访问地址：http://127.0.0.1:8080
+echo 提示：关闭两个新开的命令行窗口即可停止对应服务。
+echo.
+pause
+exit /b 0
+
+:fail
+echo.
+echo 启动已中止，请按上述提示处理后重试。
+pause
+exit /b 1
