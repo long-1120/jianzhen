@@ -82,7 +82,7 @@ cd ai
 # 单图频谱与残差可视化
 python -m src.freq_branch --img data/raw/real/001.jpg --out out/
 
-# 提取特征并缓存
+# 提取特征并缓存（Hugging Face 不可达时加 --backend torchvision）
 python -m src.features --root data/raw --model resnet50 --out out/feat_resnet50
 
 # 训练线性探针并评测
