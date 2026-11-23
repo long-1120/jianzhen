@@ -6,6 +6,8 @@ from pathlib import Path
 import joblib
 import numpy as np
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
+from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
 
@@ -77,10 +79,15 @@ class FusionDetector:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="双分支融合模型演示训练")
+    parser = argparse.ArgumentParser(description="双分支融合模型训练与评测")
     parser.add_argument("--spatial", required=True, help="空域特征 npz（含 X 与 y）")
     parser.add_argument("--freq", required=True, help="频域特征 npz（含 X，行数需与空域一致）")
-    parser.add_argument("--out", default="models/fusion.joblib", help="模型输出路径")
+    parser.add_argument("--out", default="models/detector.joblib", help="模型输出路径")
+    parser.add_argument("--test-size", type=float, default=0.3, help="测试集比例")
+    parser.add_argument("--seed", type=int, default=42, help="切分随机种子")
+    parser.add_argument(
+        "--max-samples", type=int, default=0, help="每类最多用多少张训练，0 表示不限"
+    )
     args = parser.parse_args()
 
     if not Path(args.spatial).is_file():
@@ -92,11 +99,41 @@ def main():
     fr = np.load(args.freq, allow_pickle=False)
     if "y" not in sp:
         raise SystemExit(f"空域特征缺少标签 y，请用 features.py 重新生成：{args.spatial}")
+    if len(sp["X"]) != len(fr["X"]):
+        raise SystemExit("空域与频域特征行数不一致，请用 --align 重新提取频域特征")
 
-    detector = FusionDetector().fit(sp["X"], fr["X"], sp["y"])
-    proba = detector.score(sp["X"], fr["X"])
-    acc = float(((proba >= 0.5).astype(int) == sp["y"].astype(int)).mean())
-    print(f"训练集 ACC={acc:.4f}")
+    Xs, Xf, y = sp["X"], fr["X"], sp["y"].astype(int)
+
+    if args.max_samples > 0:
+        rng = np.random.RandomState(args.seed)
+        keep = []
+        for cls in (0, 1):
+            idx = np.flatnonzero(y == cls)
+            if len(idx) > args.max_samples:
+                idx = rng.choice(idx, args.max_samples, replace=False)
+            keep.append(idx)
+        keep = np.sort(np.concatenate(keep))
+        Xs, Xf, y = Xs[keep], Xf[keep], y[keep]
+        print(f"按每类 {args.max_samples} 张采样，实际使用 {len(y)} 张")
+
+    Xs_tr, Xs_te, Xf_tr, Xf_te, y_tr, y_te = train_test_split(
+        Xs, Xf, y, test_size=args.test_size, random_state=args.seed, stratify=y
+    )
+    print(f"训练集 {len(y_tr)} 张，测试集 {len(y_te)} 张")
+
+    detector = FusionDetector().fit(Xs_tr, Xf_tr, y_tr)
+
+    for name, (a, b, labels) in {
+        "训练集": (Xs_tr, Xf_tr, y_tr),
+        "测试集": (Xs_te, Xf_te, y_te),
+    }.items():
+        proba = detector.score(a, b)
+        print(
+            f"[{name}] ACC={accuracy_score(labels, (proba >= 0.5).astype(int)):.4f}  "
+            f"AUC={roc_auc_score(labels, proba):.4f}  "
+            f"AP={average_precision_score(labels, proba):.4f}"
+        )
+
     detector.save(args.out)
 
 

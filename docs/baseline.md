@@ -44,3 +44,39 @@ python -m src.probe --feat out/feat_test.npz --out models/probe.joblib
    后端，权重改从 `download.pytorch.org` 获取，二者特征维度一致，可无缝替换。
 3. 服务端 `/health` 仍为 `mock`，需要把 `models/probe.joblib` 换成线上格式（或改用
    `models/detector.joblib` / `models/fusion.joblib`）后才会切到 `real` 模式。
+
+## 第二次基线：全量数据 + 双分支融合
+
+- 日期：2026-11-23
+- 数据：`data/raw` 全量 20000 张（real 10000、sd14 10000），来自 CIFAKE 训练划分
+- 空域：torchvision ResNet50 冻结特征，2048 维，特征提取耗时 954.9 s（单张约 48 ms）
+- 频域：`freq_features --align` 按空域缓存逐行对齐，128×128 幅度谱展平为 16384 维，耗时 11.8 s
+- 切分：按标签分层 7:3，seed 42
+
+命令（工作目录 `ai/`）：
+
+```bat
+python -m src.features --root data/raw --out out/feat_raw --backend torchvision
+python -m src.freq_features --align out/feat_raw.npz --out out/freq_raw
+python -m src.probe --feat out/feat_raw.npz --out models/probe.joblib
+python -m src.fusion --spatial out/feat_raw.npz --freq out/freq_raw.npz --out models/detector.joblib --max-samples 5000
+```
+
+结果：
+
+| 模型 | 训练集 ACC | 测试集 ACC | 测试集 AUC | 测试集 AP |
+| --- | --- | --- | --- | --- |
+| 空域单分支（20000 张，测试 6000） | 0.9966 | 0.8817 | 0.9525 | 0.9471 |
+| 双分支融合（每类 5000 张，测试 3000） | 1.0000 | 0.8953 | 0.9587 | 0.9565 |
+
+融合分支比单分支测试集 AUC 提升约 0.006，ACC 提升约 0.014。提升幅度不大，原因是
+CIFAKE 图像只有 32×32，频域高频信息在下采样时已大量丢失；换到 512×512 的 GenImage 后
+频域分支的贡献应会明显变大，这也是后续要验证的重点。
+
+## 服务接入验证（2026-11-23）
+
+- `models/detector.joblib` 放入后，`GET /health` 返回 `mode: real`
+- 实测：`sd14` 样本 score=0.994 → fake；`real` 样本 score=0.000 → real
+- 单张推理耗时：首张约 526 ms（含主干懒加载），之后约 49 ms
+- 三视图中频谱图、残差图正常返回；热力图为 `null`，因为尚未安装可选依赖
+  `pytorch-grad-cam`，属预期降级
