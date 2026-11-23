@@ -95,7 +95,9 @@ def _load_detector():
 
 def _ensure_backbone():
     if _state["backbone"] is None:
-        _state["backbone"] = load_backbone(MODEL_NAME)
+        # 默认 auto：先试 timm，网络不通时自动回退 torchvision；可用环境变量强制指定
+        backend = os.environ.get("JIANZHEN_BACKEND", "auto")
+        _state["backbone"] = load_backbone(MODEL_NAME, backend=backend)
     return _state["backbone"]
 
 
