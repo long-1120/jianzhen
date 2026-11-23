@@ -60,16 +60,29 @@ java -jar target/jianzhen-web-1.0.0.jar
 scripts\start_all.bat
 ```
 
+## 数据来源
+
+| 数据集 | 用途 | 获取方式 |
+| --- | --- | --- |
+| CIFAKE | 工程验证与消融实验（已本地就位） | Kaggle 公开下载，真实图与 Stable Diffusion 1.4 生成图各 6 万张 |
+| GenImage | 训练与评测主数据（待网络恢复后下载） | 官方项目页公开下载，含 SD、SDXL、ADM、BigGAN 等多种生成器 |
+| AIGC 检测赛题公开数据 | 泛化补充（可选） | 赛事平台公开下载 |
+| 真实照片 | 负样本 | 数据集自带或 CC 类公开许可图片 |
+
+全部数据仅用于本次竞赛研究，不二次分发，数据集文件与派生特征均不入库。
+完整来源、授权与引用说明见 [docs/data.md](docs/data.md)。
+
 ## 数据准备
 
 数据统一放到 `ai/data/raw/<目录名>/`，目录名即生成器名，真实图目录命名为 `real`：
 
 ```
 ai/data/raw/
-├─ real/        真实照片
-├─ sd15/        Stable Diffusion 1.5
-├─ sdxl/        Stable Diffusion XL
-└─ midjourney/  Midjourney
+├─ real/        真实照片（当前为 CIFAKE 训练划分的 REAL，1 万张）
+├─ sd14/        Stable Diffusion 1.4（当前为 CIFAKE 训练划分的 FAKE，1 万张）
+├─ sd15/        Stable Diffusion 1.5（待补）
+├─ sdxl/        Stable Diffusion XL（待补）
+└─ midjourney/  Midjourney（待补）
 ```
 
 下载说明见 `scripts/download_data.ps1`。**数据与模型权重不入库**。
