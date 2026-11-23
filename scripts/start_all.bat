@@ -4,6 +4,9 @@ setlocal
 
 title 鉴真 - 一键启动
 
+rem 离线演示：若 vendor 中已有预下载权重，指向本地缓存，避免联网下载
+if exist "%~dp0..\vendor\torch_cache" set "TORCH_HOME=%~dp0..\vendor\torch_cache"
+
 echo ============================================
 echo   鉴真 · AI 生成图像检测  一键启动
 echo ============================================

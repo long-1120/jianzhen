@@ -137,6 +137,14 @@ cd ..\web
 mvn -o -Dmaven.repo.local=..\vendor\m2 -DskipTests package
 ```
 
+`pack_offline.ps1` 还会把 ResNet50 预训练权重下载到 `vendor\torch_cache`。现场断网时必须设置：
+
+```bat
+set TORCH_HOME=..\vendor\torch_cache
+```
+
+否则首次推理会尝试访问 `download.pytorch.org` 而卡住。`scripts\start_all.bat` 已自动检测该目录。
+
 ## 提交前检查
 
 - 仓库与代码中不得出现姓名、学号、学院等身份信息

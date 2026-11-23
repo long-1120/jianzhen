@@ -50,6 +50,9 @@ python -m src.probe --feat out/feat_test.npz --out models/probe.joblib
 - 日期：2026-11-23
 - 数据：`data/raw` 全量 20000 张（real 10000、sd14 10000），来自 CIFAKE 训练划分
 - 空域：torchvision ResNet50 冻结特征，2048 维，特征提取耗时 954.9 s（单张约 48 ms）
+- **后端口径：本文所有数字均由 `--backend torchvision` 产出（权重 `ResNet50_Weights.IMAGENET1K_V2`）**。
+  timm 后端用的是 `resnet50.a1_in1k`，权重不同、特征空间不同（同一张图的余弦相似度仅约 0.1），
+  **两种后端的特征不可混用，也不可跨后端比较指标**。复现本文数字必须指定 `--backend torchvision`。
 - 频域：`freq_features --align` 按空域缓存逐行对齐，128×128 幅度谱展平为 16384 维，耗时 11.8 s
 - 切分：按标签分层 7:3，seed 42
 
