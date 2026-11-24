@@ -12,6 +12,8 @@ pyyaml
 joblib
 onnx
 onnxruntime
+# 热力图（GradCAM）；PyPI 包名已由 pytorch-grad-cam 改为 grad-cam，导入名仍是 pytorch_grad_cam
+grad-cam
 
 # 可选：如需使用 OpenCLIP 特征，取消下一行注释
 # open_clip_torch

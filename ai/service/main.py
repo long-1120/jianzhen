@@ -118,11 +118,31 @@ def _target_layer(model):
     return None
 
 
-def _images(path, model=None, transform=None):
+def _spatial_weights(fusion):
+    """把融合模型的空域线性权重换算回原始特征尺度，供热力图使用。
+
+    融合模型先对特征做标准化再做逻辑回归，贡献为 coef·((x-mean)/scale)，
+    因此等价于在原始 2048 维特征上用 coef/scale 的线性权重。
+    """
+    clf = getattr(fusion, "clf", None)
+    scaler = getattr(fusion, "scaler_spatial", None)
+    if clf is None or scaler is None:
+        return None
+    try:
+        d = scaler.mean_.shape[0]
+        return (clf.coef_[0][:d] / scaler.scale_).astype("float32")
+    except Exception as exc:
+        print(f"[提示] 无法计算热力图权重：{exc}")
+        return None
+
+
+def _images(path, model=None, transform=None, fusion=None):
     """基于当前这张上传图生成三路可视化。"""
     target = _target_layer(model) if model is not None else None
     return {
-        "heatmap": heatmap_data_url(path, model, transform, target),
+        "heatmap": heatmap_data_url(
+            path, model, transform, target, _spatial_weights(fusion)
+        ),
         "spectrum": spectrum_data_url(path),
         "residual": residual_data_url(path),
     }
@@ -176,7 +196,7 @@ def _real_payload(path, started):
         "trace_available": _state["tracer"] is not None,
         "elapsed_ms": int(round((time.perf_counter() - started) * 1000)),
         "mode": "real",
-        "images": _images(path, model, transform),
+        "images": _images(path, model, transform, _state["fusion"]),
     }
 
 
