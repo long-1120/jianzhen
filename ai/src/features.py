@@ -3,6 +3,9 @@
 预处理必须使用模型配套的归一化参数：先用 timm.data.resolve_data_config 读取该
 主干的输入尺寸、插值方式、均值与标准差，再用 timm.data.create_transform 构造
 transform。**不能**自行写死 ImageNet 均值方差，否则部分主干会明显掉点。
+
+网络受限时（timm 的权重托管在 Hugging Face，国内常不可达），可把 backend 设为
+torchvision，权重改从 download.pytorch.org 获取。两者输出的特征维度一致。
 """
 
 import argparse
@@ -18,12 +21,16 @@ from PIL import Image
 from .datasets import scan
 
 
-def load_backbone(model_name="resnet50", device="cpu"):
-    """加载冻结的 timm 主干，返回 (model, transform)。
+# torchvision 后端支持的模型名 → (构造函数名, 权重枚举名)
+_TORCHVISION_MODELS = {
+    "resnet18": ("resnet18", "ResNet18_Weights.IMAGENET1K_V1"),
+    "resnet50": ("resnet50", "ResNet50_Weights.IMAGENET1K_V2"),
+    "efficientnet_b0": ("efficientnet_b0", "EfficientNet_B0_Weights.IMAGENET1K_V1"),
+}
 
-    必须使用模型配套的归一化参数：这里通过 resolve_data_config 从模型自身
-    读取 mean/std/input_size，再用 create_transform 生成离线推理用的 transform。
-    """
+
+def _load_timm(model_name, device):
+    """用 timm 加载冻结主干。"""
     model = timm.create_model(model_name, pretrained=True, num_classes=0)
     model.eval()
     model.to(device)
@@ -34,6 +41,47 @@ def load_backbone(model_name="resnet50", device="cpu"):
     cfg = {k: v for k, v in cfg.items() if k in accepted}
     transform = timm.data.create_transform(**cfg, is_training=False)
     return model, transform
+
+
+def _load_torchvision(model_name, device):
+    """用 torchvision 加载冻结主干，权重从 download.pytorch.org 获取。"""
+    from torchvision import models as tvm
+
+    if model_name not in _TORCHVISION_MODELS:
+        raise ValueError(
+            f"torchvision 后端暂不支持 {model_name}，可选：{sorted(_TORCHVISION_MODELS)}"
+        )
+    ctor_name, weights_name = _TORCHVISION_MODELS[model_name]
+    weights = getattr(tvm, weights_name.split(".")[0])[weights_name.split(".")[1]]
+    model = getattr(tvm, ctor_name)(weights=weights)
+    transform = weights.transforms()
+
+    # 去掉分类头，输出池化后的特征向量
+    if hasattr(model, "fc"):
+        model.fc = torch.nn.Identity()
+    elif hasattr(model, "classifier"):
+        model.classifier = torch.nn.Identity()
+
+    model.eval()
+    model.to(device)
+    return model, transform
+
+
+def load_backbone(model_name="resnet50", device="cpu", backend="auto"):
+    """加载冻结主干，返回 (model, transform)。
+
+    backend="timm" 走 timm（权重在 Hugging Face）；"torchvision" 走 torchvision；
+    "auto" 先试 timm，失败且模型在 torchvision 支持列表内时自动回退。
+    """
+    if backend == "torchvision":
+        return _load_torchvision(model_name, device)
+    try:
+        return _load_timm(model_name, device)
+    except Exception as exc:
+        if backend == "auto" and model_name in _TORCHVISION_MODELS:
+            print(f"[提示] timm 加载失败（{type(exc).__name__}: {exc}），改用 torchvision 后端")
+            return _load_torchvision(model_name, device)
+        raise
 
 
 def _iter_batches(items, batch_size):
@@ -49,6 +97,7 @@ def extract(
     device="cpu",
     l2_normalize=True,
     backbone=None,
+    backend="auto",
 ):
     """批量提取特征，返回 (X, ok_indices)。
 
@@ -57,7 +106,7 @@ def extract(
     backbone 可传入已加载的 (model, transform)，避免服务端逐次重复加载。
     """
     if backbone is None:
-        model, transform = load_backbone(model_name, device)
+        model, transform = load_backbone(model_name, device, backend)
     else:
         model, transform = backbone
         model.to(device)
@@ -127,6 +176,12 @@ def main():
     parser.add_argument("--out", default="out/feat", help="输出 npz 路径（自动补 .npz）")
     parser.add_argument("--limit", type=int, default=0, help="每个目录只取前 N 张，0 表示不限")
     parser.add_argument("--device", default="cpu", help="cpu 或 cuda")
+    parser.add_argument(
+        "--backend",
+        default="auto",
+        choices=["auto", "timm", "torchvision"],
+        help="主干来源；Hugging Face 不可达时用 torchvision",
+    )
     args = parser.parse_args()
 
     records = scan(args.root)
@@ -143,7 +198,7 @@ def main():
 
     paths = [r["path"] for r in records]
     start = time.perf_counter()
-    X, ok_indices = extract(paths, args.model, device=args.device)
+    X, ok_indices = extract(paths, args.model, device=args.device, backend=args.backend)
     elapsed = time.perf_counter() - start
 
     records = [records[i] for i in ok_indices]

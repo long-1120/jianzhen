@@ -42,12 +42,12 @@ if (-not (Test-Path $req)) {
 # 1) PyTorch：Windows 默认从 PyPI 取的是 CPU 版本，体积仍然较大
 if ($CpuOnly) {
     Write-Host ""
-    Write-Host "[1/2] 从 PyTorch 官方 CPU 源下载 torch / torchvision ..."
+    Write-Host "[1/3] 从 PyTorch 官方 CPU 源下载 torch / torchvision ..."
     & python -m pip download torch torchvision -d $pyDir --index-url https://download.pytorch.org/whl/cpu
     if ($LASTEXITCODE -ne 0) { throw "PyTorch CPU 版本下载失败" }
 
     Write-Host ""
-    Write-Host "[2/2] 下载其余 Python 依赖 ..."
+    Write-Host "[2/3] 下载其余 Python 依赖 ..."
     $others = Join-Path $vendor "requirements-no-torch.txt"
     Get-Content $req | Where-Object {
         $_ -notmatch '^\s*#' -and $_ -notmatch '^\s*$' -and $_ -notmatch '^torch' -and $_ -notmatch '^torchvision'
@@ -62,7 +62,21 @@ if ($CpuOnly) {
     if ($LASTEXITCODE -ne 0) { throw "Python 依赖下载失败" }
 }
 
-# 2) Maven 依赖
+# 2) 预训练权重：现场断网时 torchvision 无法从 download.pytorch.org 拉取
+$torchDir = Join-Path $vendor "torch_cache"
+New-Item -ItemType Directory -Force -Path $torchDir | Out-Null
+$pyExe = Join-Path $Root "ai\.venv\Scripts\python.exe"
+if (-not (Test-Path $pyExe)) { $pyExe = "python" }
+
+Write-Host ""
+Write-Host "[3/3] 预下载 ResNet50 预训练权重到 $torchDir ..."
+$env:TORCH_HOME = $torchDir
+& $pyExe -c "import torchvision.models as m; m.resnet50(weights=m.ResNet50_Weights.IMAGENET1K_V2); print('resnet50 权重就绪')"
+if ($LASTEXITCODE -ne 0) {
+    Write-Warning "权重预下载失败。请确认所用 Python 已安装 torchvision，或手动把 resnet50-*.pth 放到 vendor\torch_cache\hub\checkpoints\"
+}
+
+# 3) Maven 依赖
 if (-not $SkipMaven) {
     if (-not (Get-Command mvn -ErrorAction SilentlyContinue)) {
         Write-Warning "未找到 mvn 命令，跳过 Maven 依赖下载。安装 Maven 后重跑，或加上 -SkipMaven 明确跳过。"
@@ -81,8 +95,12 @@ $pyCount = (Get-ChildItem $pyDir -File -ErrorAction SilentlyContinue | Measure-O
 $pySizeMB = [math]::Round(((Get-ChildItem $pyDir -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1MB), 1)
 
 Write-Host ""
+$torchFiles = Get-ChildItem $torchDir -Recurse -File -Filter "*.pth" -ErrorAction SilentlyContinue
+
+Write-Host ""
 Write-Host "离线依赖准备完成"
 Write-Host ("  Python 包：{0} 个，合计约 {1} MB" -f $pyCount, $pySizeMB)
+Write-Host ("  模型权重：{0} 个 .pth" -f ($torchFiles | Measure-Object).Count)
 Write-Host ("  存放位置：{0}" -f $vendor)
 Write-Host ""
 Write-Host "【无网络机器上的安装方式】"
@@ -93,5 +111,8 @@ Write-Host "  python -m pip install --no-index --find-links ..\vendor\py -r requ
 Write-Host ""
 Write-Host "  cd ..\web"
 Write-Host "  mvn -o -Dmaven.repo.local=..\vendor\m2 -DskipTests package"
+Write-Host ""
+Write-Host "  set TORCH_HOME=..\vendor\torch_cache"
+Write-Host "  python -m uvicorn service.main:app --host 127.0.0.1 --port 8001"
 Write-Host ""
 Write-Host "提示：vendor 目录体积较大，不要提交到仓库（已在 .gitignore 中排除）。"

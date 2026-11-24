@@ -8,11 +8,11 @@ batch_size: 32
 threshold: 0.5
 
 # 生成器目录名，real 为真实图目录
+# 当前本地数据只有 CIFAKE 的 real / sd14；sd15、sdxl、midjourney 待补
+# 注意：scan()、eval_loo 均动态扫描目录，不读本字段；此处仅作约定与文档说明
 generators:
   - real
-  - sd15
-  - sdxl
-  - midjourney
+  - sd14
 
 service:
   host: 127.0.0.1
