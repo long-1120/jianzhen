@@ -14,6 +14,10 @@ import uvicorn
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
+# 主干权重已缓存到本地，强制离线加载：避免启动/首次推理联网检查导致长时间阻塞
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+
 from src.explain import (
     heatmap_data_url,
     residual_data_url,
@@ -132,6 +136,7 @@ def _mock_payload(path, started):
             {"name": "sd15", "prob": 0.21},
             {"name": "midjourney", "prob": 0.08},
         ],
+        "trace_available": False,
         "elapsed_ms": int(round((time.perf_counter() - started) * 1000)),
         "mode": "mock",
         "images": _images(path),
@@ -165,6 +170,7 @@ def _real_payload(path, started):
         "confidence": round(confidence, 4),
         "score": round(score, 4),
         "source_top3": source_top3,
+        "trace_available": _state["tracer"] is not None,
         "elapsed_ms": int(round((time.perf_counter() - started) * 1000)),
         "mode": "real",
         "images": _images(path, model, transform),
