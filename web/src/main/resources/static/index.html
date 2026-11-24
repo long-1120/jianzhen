@@ -721,8 +721,11 @@
     });
 
     var score = Number(data && data.score);
+    // 与判定置信度口径统一：score 达到 0.999 及以上不再显示 100.0%，改用 99.9%+ 表示
     els.scoreNote.textContent = isFinite(score)
-      ? 'AI 生成概率 ' + (Math.min(Math.max(score, 0), 1) * 100).toFixed(1) + '%'
+      ? 'AI 生成概率 ' + (score >= 0.999
+          ? '99.9%+'
+          : (Math.min(Math.max(score, 0), 1) * 100).toFixed(1) + '%')
       : 'AI 生成概率 —';
 
     renderSources(data && data.source_top3, data && data.trace_available);
