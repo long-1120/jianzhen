@@ -16,7 +16,7 @@ param(
     [string]$Root = (Split-Path -Parent $PSScriptRoot),
     [switch]$CpuOnly,
     [switch]$SkipMaven,
-    [string]$PipIndex = "https://pypi.tuna.tsinghua.edu.cn/simple"
+    [string]$PipIndex = "https://mirrors.aliyun.com/pypi/simple/"
 )
 
 $ErrorActionPreference = "Stop"
