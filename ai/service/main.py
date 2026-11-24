@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Optional
 
 import uvicorn
+import numpy as np
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -165,6 +166,16 @@ def _mock_payload(path, started):
     }
 
 
+def _tracer_input(x_spatial, x_freq):
+    """按溯源器训练时的特征维度选择输入：2048 空域 / 16384 频域 / 18432 双路。"""
+    dim = len(_state["tracer"].scaler.mean_)
+    if dim == len(x_spatial):
+        return x_spatial
+    if dim == len(x_freq):
+        return x_freq
+    return np.hstack([x_spatial, x_freq])
+
+
 def _real_payload(path, started):
     backbone = _ensure_backbone()
     model, transform = backbone
@@ -186,7 +197,7 @@ def _real_payload(path, started):
 
     source_top3 = []
     if verdict == "fake" and _state["tracer"] is not None:
-        source_top3 = _state["tracer"].predict_top3(Xs[0])
+        source_top3 = _state["tracer"].predict_top3(_tracer_input(Xs[0], freq[0]))
 
     return {
         "verdict": verdict,

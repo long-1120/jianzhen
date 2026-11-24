@@ -138,3 +138,49 @@ python -m src.fusion --spatial out/feat_gi.npz --freq out/freq_gi.npz --out mode
 
 复现留一实验的脚本为 `out/loo_gi.csv`（由临时脚本基于特征缓存生成，未入库；
 如需长期复用可整理进 `src/eval_loo.py`）。
+
+## 生成器溯源（2026-11-24）
+
+只用生成图样本训练（真实图不属于任何生成器，硬塞会把类别搞乱），共 17500 张、7 类。
+按生成器分层 7:3 切分，seed 42。
+
+| 特征 | 维度 | Top1 | Top3 |
+| --- | --- | --- | --- |
+| 空域 | 2048 | 0.6221 | 0.9128 |
+| 频域 | 16384 | 0.8282 | 0.9901 |
+| 双路拼接 | 18432 | **0.8735** | **0.9928** |
+
+生成器指纹在频域比在空域明显得多（Top1 0.62 → 0.83），双路再补一点。最终选用双路。
+
+命令（工作目录 `ai/`）：
+
+```bat
+python -m src.trace --spatial out/feat_gi.npz --freq out/freq_gi.npz --feature both --out models/tracer_both.joblib
+```
+
+接入服务时把溯源器注入模型包：
+
+```python
+import joblib, sys
+sys.path.insert(0, ".")
+from src.trace import GeneratorTracer
+
+bundle = joblib.load("models/detector.joblib")
+bundle["tracer"] = GeneratorTracer.load("models/tracer_both.joblib")
+joblib.dump(bundle, "models/detector.joblib")
+```
+
+服务按 `tracer.scaler.mean_` 的长度自动决定用空域、频域还是双路输入，因此换溯源器
+不用改服务代码。
+
+实测（`POST /infer`）：
+
+| 样本 | verdict | score | source_top3 首位 |
+| --- | --- | --- | --- |
+| midjourney | fake | 0.9999 | midjourney 0.9998 |
+| biggan | fake | 0.9998 | biggan 1.0000 |
+| 真实图 | real | 0.0000 | 空（仅 AI 图给溯源） |
+
+注意：上面 Top1/Top3 来自 7:3 切分的模型，是可信的泛化成绩；保存到
+`models/tracer_both.joblib` 的是用全量数据重训的版本（上线用），**不能**拿它再在
+测试集上评估，否则会得到 0.99 以上的虚高数字。
