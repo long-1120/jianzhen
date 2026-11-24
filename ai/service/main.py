@@ -151,7 +151,8 @@ def _real_payload(path, started):
 
     score = float(_state["fusion"].score(Xs, freq)[0])
     is_fake = score >= _state["threshold"]
-    confidence = score if is_fake else 1.0 - score
+    # confidence 表示「对该判定的确信程度」，与 score 方向相反；封顶 0.999 避免出现 100%
+    confidence = min(score if is_fake else 1.0 - score, 0.999)
 
     if confidence < CONFIDENCE_FLOOR:
         verdict = "unknown"

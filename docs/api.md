@@ -59,7 +59,7 @@ Content-Type: multipart/form-data
 | 字段 | 类型 | 取值范围 | 说明 |
 |---|---|---|---|
 | verdict | string | `real` / `fake` / `unknown` | `unknown` 表示置信度低于阈值，不建议直接采信 |
-| confidence | float | 0 ~ 1 | 判定置信度 |
+| confidence | float | 0 ~ 0.999 | 对**该判定本身**的确信程度，与 `score` 方向相反：判 `fake` 时等于 `score`，判 `real` 时等于 `1 - score`。上限 0.999，不出现 100% |
 | score | float | 0 ~ 1 | 生成图得分，越大越可能是生成图 |
 | source_top3 | array | 长度 0 ~ 3 | 判定为 `fake` 时给出；按概率降序 |
 | elapsed_ms | int | >= 0 | 服务端推理耗时，不含网络 |
