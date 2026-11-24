@@ -391,13 +391,14 @@
 
     <div class="confidence-block">
       <div class="confidence-head">
-        <span>置信度</span>
+        <span>判定置信度</span>
         <strong id="confidenceValue">—</strong>
       </div>
       <div class="progress" role="progressbar" aria-label="判定置信度" aria-valuemin="0" aria-valuemax="100">
         <div class="progress-inner" id="confidenceBar"></div>
       </div>
-      <p class="confidence-note">本模型基于 CIFAKE 训练，对截图、强压缩图片的结果仅供参考</p>
+      <p class="confidence-note" id="scoreNote">AI 生成概率 —</p>
+      <p class="confidence-note">本模型基于 GenImage 训练，对截图、强压缩图片的结果仅供参考</p>
     </div>
 
     <div class="section">
@@ -472,6 +473,7 @@
     elapsed: document.getElementById('elapsed'),
     confidenceValue: document.getElementById('confidenceValue'),
     confidenceBar: document.getElementById('confidenceBar'),
+    scoreNote: document.getElementById('scoreNote'),
     sourceList: document.getElementById('sourceList')
   };
 
@@ -621,6 +623,7 @@
     els.modeTag.textContent = '';
     els.elapsed.textContent = '';
     els.confidenceValue.textContent = '—';
+    els.scoreNote.textContent = 'AI 生成概率 —';
     els.confidenceBar.className = 'progress-inner';
     els.confidenceBar.style.width = '0%';
     els.sourceList.textContent = '';
@@ -716,6 +719,11 @@
     requestAnimationFrame(function () {
       els.confidenceBar.style.width = percent.toFixed(1) + '%';
     });
+
+    var score = Number(data && data.score);
+    els.scoreNote.textContent = isFinite(score)
+      ? 'AI 生成概率 ' + (Math.min(Math.max(score, 0), 1) * 100).toFixed(1) + '%'
+      : 'AI 生成概率 —';
 
     renderSources(data && data.source_top3, data && data.trace_available);
 
