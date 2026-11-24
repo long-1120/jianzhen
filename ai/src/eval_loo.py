@@ -113,7 +113,11 @@ def main():
         raise SystemExit("没有找到任何生成器目录，无法做留一实验")
 
     rows = []
-    for gen in generators:
+    # 只有一个生成器时，留出它会让训练集只剩真实图（单类），逻辑回归无法拟合；
+    # 此时留一实验本身不成立，改为只输出同分布分组基线。
+    if len(generators) < 2:
+        print(f"[提示] 只有 1 个生成器（{generators[0]}），留一生成器实验不可用，仅输出同分布基线")
+    for gen in generators if len(generators) >= 2 else []:
         train_records, test_records = loo_split(records, gen)
         # 测试集只含生成图时补入少量真实图，否则 AUC/AP 无负类可用
         train_records, test_records = _with_negatives(train_records, test_records)
