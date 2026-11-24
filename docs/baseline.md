@@ -83,3 +83,58 @@ CIFAKE 图像只有 32×32，频域高频信息在下采样时已大量丢失；
 - 单张推理耗时：首张约 526 ms（含主干懒加载），之后约 49 ms
 - 三视图中频谱图、残差图正常返回；热力图为 `null`，因为尚未安装可选依赖
   `pytorch-grad-cam`，属预期降级
+
+## 第三次基线：GenImage 全量 + 留一生成器（2026-11-24）
+
+- 数据：`data/raw_gi` 共 23328 张（`real` 5828 张，另 7 种生成器各 2500 张：
+  `adm`、`biggan`、`glide`、`midjourney`、`sd15`、`vqdm`、`wukong`），512×512
+  来源：Kaggle `cartografia/unbiased-tiny-genimage`
+- 空域：torchvision ResNet50 冻结特征，2048 维，23328 张耗时 1133.7 s
+- 频域：`freq_features --align`，128×128 幅度谱展平 16384 维，耗时 478.2 s
+- 切分：按标签分层 7:3，seed 42
+
+命令（工作目录 `ai/`）：
+
+```bat
+python -m src.features --root data/raw_gi --out out/feat_gi --backend torchvision
+python -m src.freq_features --align out/feat_gi.npz --out out/freq_gi
+python -m src.probe --feat out/feat_gi.npz --out models/probe_gi.joblib
+python -m src.fusion --spatial out/feat_gi.npz --freq out/freq_gi.npz --out models/detector_gi.joblib
+```
+
+同分布结果：
+
+| 模型 | 训练集 ACC | 测试集 ACC | 测试集 AUC | 测试集 AP |
+| --- | --- | --- | --- | --- |
+| 空域单分支 | 0.9957 | 0.9146 | 0.9551 | 0.9794 |
+| 双分支融合 | 1.0000 | 0.9666 | 0.9946 | 0.9977 |
+
+融合比空域 AUC 提升 0.0395（CIFAKE 上仅 0.006），验证了「小图高频信息丢失、
+大图频域分支才有效」的判断。
+
+留一生成器（leave-one-generator-out）：训练时完全排除被留出的生成器，测试只用它
+和未见过的真实图。真实图固定按 7:3 切分，结果如下：
+
+| 留出的生成器 | 空域 AUC | 融合 AUC | 融合 ACC | 召回 AI | 召回真 |
+| --- | --- | --- | --- | --- | --- |
+| adm | 0.9350 | 0.9837 | 0.9143 | 0.872 | 0.975 |
+| biggan | 0.9819 | 0.9897 | 0.9492 | 0.933 | 0.972 |
+| glide | 0.9658 | 0.9894 | 0.9543 | 0.940 | 0.975 |
+| midjourney | 0.8841 | 0.9821 | 0.8527 | 0.762 | 0.983 |
+| sd15 | 0.9400 | 0.9933 | 0.9711 | 0.968 | 0.976 |
+| vqdm | 0.9305 | 0.9944 | 0.9671 | 0.962 | 0.974 |
+| wukong | 0.9392 | 0.9959 | 0.9774 | 0.978 | 0.976 |
+| **平均** | **0.9395** | **0.9898** | — | — | — |
+
+结论：
+
+1. 融合分支在 7 种未见过的生成器上平均 AUC 0.9898，最低 0.9821，说明模型学到的
+   不是某一种生成器的指纹，而是更普遍的生成痕迹。
+2. 单看 AUC 时 midjourney 仍达 0.9821，但固定阈值 0.5 下 ACC 只有 0.8527、AI 召回
+   仅 0.762 —— 分布外场景下分数整体右移，阈值需按目标场景重新校准，不能直接套 0.5。
+   这一条要在答辩和文档中如实说明。
+3. 空域分支对 midjourney 最弱（AUC 0.8841），加入频域后提升到 0.9821，说明频域证据
+   对「风格化强、纹理被重绘」的生成图尤其重要。
+
+复现留一实验的脚本为 `out/loo_gi.csv`（由临时脚本基于特征缓存生成，未入库；
+如需长期复用可整理进 `src/eval_loo.py`）。
