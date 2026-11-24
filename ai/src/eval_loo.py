@@ -3,6 +3,9 @@
 流程：扫描 → 去重 → 只提取一次特征（特征与划分无关）→ 依次把每个生成器整体
 留出作为测试集训练并评测 → 另跑一次分组划分作为同分布基线。
 
+提供 --feat（可选 --freq）时直接读取特征缓存，跳过扫描与提特征，适合答辩现场
+用已有缓存快速出表；融合评测与线上判决一致（FusionDetector）。
+
 留出集只含生成图时 AUC/AP 没有负类，故从训练集的真实图中分组切出一小部分补入
 测试集（见 _with_negatives），保证每个 fold 的指标都能计算。
 """
@@ -12,8 +15,12 @@ import csv
 import time
 from pathlib import Path
 
+import numpy as np
+from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
+
 from .datasets import dedup, grouped_split, loo_split, scan
 from .features import extract
+from .fusion import FusionDetector
 from .probe import evaluate, train
 
 HEADER = ["留出生成器", "ACC", "AUC", "AP", "样本数"]
@@ -60,14 +67,50 @@ def _with_negatives(train_records, test_records, seed=42, ratio=0.2):
     return others + real_fit, test_records + real_eval
 
 
-def _run_fold(name, train_records, test_records, X_all, index_of):
-    """在给定划分上训练并评测，返回一行结果。"""
+def _records_from_cache(npz_path):
+    """从特征缓存 npz 还原记录列表（含 X），避免重复提特征。"""
+    data = np.load(npz_path, allow_pickle=False)
+    for key in ("X", "paths", "y", "generators"):
+        if key not in data:
+            raise SystemExit(f"特征缓存缺少 {key} 字段：{npz_path}")
+    records = [
+        {"path": str(p), "label": int(label), "generator": str(gen)}
+        for p, label, gen in zip(data["paths"], data["y"], data["generators"])
+    ]
+    return data["X"].astype(np.float32), records
+
+
+def _proba_metrics(y, proba):
+    """按固定 0.5 阈值计算 ACC/AUC/AP；单一类别时返回 None。"""
+    y = np.asarray(y).astype(int)
+    if len(np.unique(y)) < 2:
+        print("[提示] 评测集只有单一类别，ACC/AUC/AP 无意义，跳过指标计算")
+        return None
+    proba = np.asarray(proba, dtype=np.float32)
+    return {
+        "acc": float(accuracy_score(y, (proba >= 0.5).astype(int))),
+        "auc": float(roc_auc_score(y, proba)),
+        "ap": float(average_precision_score(y, proba)),
+    }
+
+
+def _run_fold(name, train_records, test_records, X_all, index_of, Xf_all=None):
+    """在给定划分上训练并评测，返回一行结果。
+
+    Xf_all 为空时用空域单路线性探针，否则用双分支融合模型（与线上判决一致）。
+    """
     train_idx = [index_of[r["path"]] for r in train_records]
     test_idx = [index_of[r["path"]] for r in test_records]
+    y_train = [r["label"] for r in train_records]
+    y_test = [r["label"] for r in test_records]
 
     print(f"[进度] 留出集 = {name}：训练 {len(train_idx)} 张，测试 {len(test_idx)} 张 ...")
-    model = train(X_all[train_idx], [r["label"] for r in train_records])
-    metrics = evaluate(model, X_all[test_idx], [r["label"] for r in test_records])
+    if Xf_all is None:
+        model = train(X_all[train_idx], y_train)
+        metrics = evaluate(model, X_all[test_idx], y_test)
+    else:
+        model = FusionDetector().fit(X_all[train_idx], Xf_all[train_idx], y_train)
+        metrics = _proba_metrics(y_test, model.score(X_all[test_idx], Xf_all[test_idx]))
 
     if metrics is None:
         print("[提示] 该 fold 指标不可用（测试集只有单一类别）")
@@ -88,24 +131,54 @@ def _run_fold(name, train_records, test_records, X_all, index_of):
 
 def main():
     parser = argparse.ArgumentParser(description="留一生成器泛化实验")
-    parser.add_argument("--root", default="data/raw", help="数据根目录")
+    parser.add_argument("--root", default="data/raw", help="数据根目录（未提供 --feat 时使用）")
+    parser.add_argument("--feat", default="", help="空域特征缓存 npz；提供后跳过扫描与提特征")
+    parser.add_argument(
+        "--freq", default="", help="频域特征缓存 npz（需与 --feat 逐行对齐），提供后按双路融合评测"
+    )
     parser.add_argument("--model", default="resnet50", help="timm 主干名")
     parser.add_argument("--out", default="out/loo.csv", help="结果 CSV 路径")
     parser.add_argument("--max-per-dir", type=int, default=0, help="每个目录最多取 N 张，0 不限")
     parser.add_argument("--device", default="cpu", help="cpu 或 cuda")
     args = parser.parse_args()
 
-    records = _limit_per_dir(scan(args.root), args.max_per_dir)
-    records = dedup(records)
-    print(f"数据集：{len(records)} 张，生成器：{sorted({r['generator'] for r in records})}")
+    Xf_all = None
+    if args.feat:
+        X_all, records = _records_from_cache(args.feat)
+        print(f"读取空域特征缓存：{args.feat}，{len(records)} 张")
 
-    start = time.perf_counter()
-    X_all, ok_indices = extract(
-        [r["path"] for r in records], args.model, device=args.device
-    )
-    print(f"特征提取完成：{X_all.shape}，耗时 {time.perf_counter() - start:.2f}s")
+        if args.freq:
+            freq_data = np.load(args.freq, allow_pickle=False)
+            if len(freq_data["X"]) != len(records) or (
+                "paths" in freq_data
+                and [str(p) for p in freq_data["paths"]] != [r["path"] for r in records]
+            ):
+                raise SystemExit("空域与频域缓存行数或行序不一致，请用 --align 重新提取频域特征")
+            Xf_all = freq_data["X"].astype(np.float32)
+            print(f"读取频域特征缓存：{args.freq}，按双路融合评测")
 
-    records = [records[i] for i in ok_indices]
+        keep = list(range(len(records)))
+        if args.max_per_dir > 0:
+            kept = {r["path"] for r in _limit_per_dir(records, args.max_per_dir)}
+            keep = [i for i, r in enumerate(records) if r["path"] in kept]
+            print(f"按 --max-per-dir 每目录取 {args.max_per_dir} 张，共 {len(keep)} 张")
+        records = [records[i] for i in keep]
+        X_all = X_all[keep]
+        if Xf_all is not None:
+            Xf_all = Xf_all[keep]
+    else:
+        records = _limit_per_dir(scan(args.root), args.max_per_dir)
+        records = dedup(records)
+        print(f"数据集：{len(records)} 张，生成器：{sorted({r['generator'] for r in records})}")
+
+        start = time.perf_counter()
+        X_all, ok_indices = extract(
+            [r["path"] for r in records], args.model, device=args.device
+        )
+        print(f"特征提取完成：{X_all.shape}，耗时 {time.perf_counter() - start:.2f}s")
+
+        records = [records[i] for i in ok_indices]
+
     index_of = {r["path"]: i for i, r in enumerate(records)}
 
     generators = sorted({r["generator"] for r in records if r["generator"] != "real"})
@@ -121,11 +194,11 @@ def main():
         train_records, test_records = loo_split(records, gen)
         # 测试集只含生成图时补入少量真实图，否则 AUC/AP 无负类可用
         train_records, test_records = _with_negatives(train_records, test_records)
-        rows.append(_run_fold(gen, train_records, test_records, X_all, index_of))
+        rows.append(_run_fold(gen, train_records, test_records, X_all, index_of, Xf_all))
 
     train_records, test_records = grouped_split(records)
     rows.append(
-        _run_fold("同分布分组", train_records, test_records, X_all, index_of)
+        _run_fold("同分布分组", train_records, test_records, X_all, index_of, Xf_all)
     )
 
     out = Path(args.out)
