@@ -88,6 +88,16 @@ if (-not $SkipMaven) {
         if ($LASTEXITCODE -ne 0) {
             Write-Warning "Maven 依赖下载未完全成功，可稍后重跑一次；go-offline 偶尔会漏掉插件。"
         }
+
+        # go-offline 只解析声明过的依赖与插件，对只在打包阶段才用到的 artifact 会漏下载
+        # （实测漏过 slf4j-api-2.0.13.jar、byte-buddy(-agent)-1.14.13.jar，只有 pom 没有 jar）。
+        # 补一次真实构建，确保 vendor\m2 完整、现场 mvn -o 可用。
+        Write-Host ""
+        Write-Host "试构建一次以补全 go-offline 漏掉的依赖 ..."
+        & mvn -B -f (Join-Path $Root "web\pom.xml") "-Dmaven.repo.local=$m2Dir" -DskipTests package
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Maven 试构建失败，离线包可能仍不完整，请检查 vendor\m2 后重跑。"
+        }
     }
 }
 
