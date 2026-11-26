@@ -25,7 +25,7 @@ from src.explain import (
     spectrum_data_url,
 )
 from src.features import extract, load_backbone
-from src.freq_branch import spectrum_feature
+from src.freq_branch import multi_scale_feature
 from src.fusion import FusionDetector
 
 MODEL_NAME = "resnet50"
@@ -56,24 +56,29 @@ _state = {
     "tracer": None,
     "backbone": None,
     "threshold": THRESHOLD,
+    # 频域特征口径由模型包携带，保证训练与推理维度一致
+    "freq_spec": dict(FusionDetector.DEFAULT_FREQ_SPEC),
 }
 
 
 def _unpack_bundle(bundle):
-    """从 joblib 里取出融合判决器、溯源器与阈值，兼容常见的几种保存格式。"""
+    """从 joblib 里取出融合判决器、溯源器、阈值与频域口径，兼容常见保存格式。"""
     if isinstance(bundle, FusionDetector):
-        return bundle, None, THRESHOLD
+        return bundle, None, THRESHOLD, getattr(bundle, "freq_spec", None)
     if isinstance(bundle, dict):
         threshold = float(bundle.get("threshold", THRESHOLD))
+        freq_spec = bundle.get("freq_spec")
         if "fusion" in bundle or "detector" in bundle:
             fusion = bundle.get("fusion") or bundle.get("detector")
-            return fusion, bundle.get("tracer"), threshold
+            if freq_spec is None:
+                freq_spec = getattr(fusion, "freq_spec", None)
+            return fusion, bundle.get("tracer"), threshold, freq_spec
         if "scaler_spatial" in bundle and "clf" in bundle:
             fusion = FusionDetector()
             fusion.scaler_spatial = bundle["scaler_spatial"]
             fusion.scaler_freq = bundle.get("scaler_freq")
             fusion.clf = bundle["clf"]
-            return fusion, bundle.get("tracer"), threshold
+            return fusion, bundle.get("tracer"), threshold, freq_spec
     raise ValueError("detector.joblib 格式不符合约定")
 
 
@@ -87,13 +92,28 @@ def _load_detector():
     try:
         import joblib
 
-        fusion, tracer, threshold = _unpack_bundle(joblib.load(detector_path))
+        fusion, tracer, threshold, freq_spec = _unpack_bundle(joblib.load(detector_path))
         if fusion is None:
             raise ValueError("缺少融合判决器")
+        spec = dict(freq_spec or FusionDetector.DEFAULT_FREQ_SPEC)
+        expected = (int(spec["size"]) // int(spec["pool"])) ** 2 * len(spec["scales"])
+        trained = getattr(fusion.scaler_freq, "mean_", None)
+        if trained is not None and len(trained) != expected:
+            raise ValueError(
+                f"频域口径与模型不一致：按 {spec} 推出 {expected} 维，"
+                f"模型训练时是 {len(trained)} 维"
+            )
         _state.update(
-            mode="real", fusion=fusion, tracer=tracer, threshold=threshold
+            mode="real",
+            fusion=fusion,
+            tracer=tracer,
+            threshold=threshold,
+            freq_spec=spec,
         )
-        print(f"[提示] 已加载模型：{detector_path}，阈值={threshold}")
+        print(
+            f"[提示] 已加载模型：{detector_path}，阈值={threshold}，"
+            f"频域口径={spec}（{expected} 维）"
+        )
     except Exception as exc:
         print(f"[警告] 模型加载失败，回退 mock 模式：{exc}")
 
@@ -176,6 +196,18 @@ def _tracer_input(x_spatial, x_freq):
     return np.hstack([x_spatial, x_freq])
 
 
+def _freq_feature(path):
+    """按模型包里的频域口径提取单张图的频域特征，返回 (1, D)。"""
+    spec = _state["freq_spec"]
+    feat = multi_scale_feature(
+        path,
+        scales=[float(s) for s in spec["scales"]],
+        size=int(spec["size"]),
+        pool=int(spec["pool"]),
+    )
+    return feat.reshape(1, -1)
+
+
 def _real_payload(path, started):
     backbone = _ensure_backbone()
     model, transform = backbone
@@ -183,7 +215,7 @@ def _real_payload(path, started):
     Xs, ok = extract([str(path)], MODEL_NAME, backbone=backbone)
     if not ok:
         raise RuntimeError("无法从上传图片提取空域特征")
-    freq = spectrum_feature(path).reshape(1, -1)
+    freq = _freq_feature(path)
 
     score = float(_state["fusion"].score(Xs, freq)[0])
     is_fake = score >= _state["threshold"]
