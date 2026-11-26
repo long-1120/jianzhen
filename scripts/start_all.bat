@@ -29,9 +29,13 @@ if not errorlevel 1 (
 echo       端口 8001 / 8080 均空闲。
 echo.
 
+rem 优先用项目自带虚拟环境，避免系统 python 指向应用商店占位程序
+set "PYEXE=%~dp0..\ai\.venv\Scripts\python.exe"
+if not exist "%PYEXE%" set "PYEXE=python"
+
 echo [2/4] 启动 Python 推理服务（端口 8001）...
-start "ai" /d "%~dp0..\ai" cmd /k python -m uvicorn service.main:app --host 127.0.0.1 --port 8001
-echo       已在新窗口启动，等待 3 秒...
+start "ai" /d "%~dp0..\ai" cmd /k "%PYEXE%" -m uvicorn service.main:app --host 127.0.0.1 --port 8001
+echo       已在新窗口启动，模型加载约需 20~30 秒，请稍候...
 timeout /t 3 /nobreak >nul
 echo.
 
