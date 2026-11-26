@@ -163,4 +163,11 @@ def main():
 
 
 if __name__ == "__main__":
+    # 用 python -m src.trace 运行时本模块的 __name__ 是 __main__，pickle 会把类
+    # 记成 __main__.GeneratorTracer，服务端加载模型包时报 AttributeError。
+    # 这里把自身注册成 src.trace 并改回真实模块名，保证模型包可被反序列化。
+    import sys
+
+    sys.modules.setdefault("src.trace", sys.modules[__name__])
+    GeneratorTracer.__module__ = "src.trace"
     main()
