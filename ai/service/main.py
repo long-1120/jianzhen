@@ -58,27 +58,38 @@ _state = {
     "threshold": THRESHOLD,
     # 频域特征口径由模型包携带，保证训练与推理维度一致
     "freq_spec": dict(FusionDetector.DEFAULT_FREQ_SPEC),
+    # 主干后端由模型包携带，timm 与 torchvision 特征不可混用
+    "backend": "torchvision",
 }
 
 
 def _unpack_bundle(bundle):
-    """从 joblib 里取出融合判决器、溯源器、阈值与频域口径，兼容常见保存格式。"""
+    """从 joblib 里取出融合判决器、溯源器、阈值、频域口径与后端。"""
     if isinstance(bundle, FusionDetector):
-        return bundle, None, THRESHOLD, getattr(bundle, "freq_spec", None)
+        return (
+            bundle,
+            None,
+            THRESHOLD,
+            getattr(bundle, "freq_spec", None),
+            getattr(bundle, "backend", "torchvision"),
+        )
     if isinstance(bundle, dict):
         threshold = float(bundle.get("threshold", THRESHOLD))
         freq_spec = bundle.get("freq_spec")
+        backend = bundle.get("backend")
         if "fusion" in bundle or "detector" in bundle:
             fusion = bundle.get("fusion") or bundle.get("detector")
             if freq_spec is None:
                 freq_spec = getattr(fusion, "freq_spec", None)
-            return fusion, bundle.get("tracer"), threshold, freq_spec
+            if backend is None:
+                backend = getattr(fusion, "backend", None)
+            return fusion, bundle.get("tracer"), threshold, freq_spec, backend
         if "scaler_spatial" in bundle and "clf" in bundle:
             fusion = FusionDetector()
             fusion.scaler_spatial = bundle["scaler_spatial"]
             fusion.scaler_freq = bundle.get("scaler_freq")
             fusion.clf = bundle["clf"]
-            return fusion, bundle.get("tracer"), threshold, freq_spec
+            return fusion, bundle.get("tracer"), threshold, freq_spec, backend
     raise ValueError("detector.joblib 格式不符合约定")
 
 
@@ -92,7 +103,9 @@ def _load_detector():
     try:
         import joblib
 
-        fusion, tracer, threshold, freq_spec = _unpack_bundle(joblib.load(detector_path))
+        fusion, tracer, threshold, freq_spec, backend = _unpack_bundle(
+            joblib.load(detector_path)
+        )
         if fusion is None:
             raise ValueError("缺少融合判决器")
         spec = dict(freq_spec or FusionDetector.DEFAULT_FREQ_SPEC)
@@ -109,10 +122,11 @@ def _load_detector():
             tracer=tracer,
             threshold=threshold,
             freq_spec=spec,
+            backend=backend or "torchvision",
         )
         print(
             f"[提示] 已加载模型：{detector_path}，阈值={threshold}，"
-            f"频域口径={spec}（{expected} 维）"
+            f"频域口径={spec}（{expected} 维），后端={_state['backend']}"
         )
     except Exception as exc:
         print(f"[警告] 模型加载失败，回退 mock 模式：{exc}")
@@ -120,8 +134,9 @@ def _load_detector():
 
 def _ensure_backbone():
     if _state["backbone"] is None:
-        # 默认 auto：先试 timm，网络不通时自动回退 torchvision；可用环境变量强制指定
-        backend = os.environ.get("JIANZHEN_BACKEND", "auto")
+        # 优先用模型包记录的后端，环境变量仅作临时覆盖：
+        # 训练与推理主干必须一致，否则特征空间不同，判决会整体失准。
+        backend = _state.get("backend") or os.environ.get("JIANZHEN_BACKEND", "torchvision")
         _state["backbone"] = load_backbone(MODEL_NAME, backend=backend)
     return _state["backbone"]
 
