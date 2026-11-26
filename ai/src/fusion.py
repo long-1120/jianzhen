@@ -17,11 +17,14 @@ class FusionDetector:
     # 频域特征口径：服务端按同一口径提特征，避免训练与推理维度错位
     DEFAULT_FREQ_SPEC = {"size": 128, "pool": 1, "scales": [1.0]}
 
-    def __init__(self, freq_spec=None):
+    def __init__(self, freq_spec=None, backend="torchvision"):
         self.scaler_spatial = None
         self.scaler_freq = None
         self.clf = None
         self.freq_spec = dict(freq_spec or self.DEFAULT_FREQ_SPEC)
+        # 主干后端必须与训练时一致：timm 与 torchvision 的 ResNet50 权重不同，
+        # 特征空间几乎正交，混用会让判决失效。
+        self.backend = backend
 
     def fit(self, spatial, freq, y):
         """两路特征各自标准化后拼接训练，返回自身。"""
@@ -67,6 +70,7 @@ class FusionDetector:
             "scaler_freq": self.scaler_freq,
             "clf": self.clf,
             "freq_spec": self.freq_spec,
+            "backend": self.backend,
         }
         joblib.dump(bundle, p)
         print(f"融合模型已保存：{p}")
@@ -76,7 +80,7 @@ class FusionDetector:
     def load(cls, path):
         """从 joblib 读取模型，返回 FusionDetector 实例。"""
         bundle = joblib.load(path)
-        obj = cls(bundle.get("freq_spec"))
+        obj = cls(bundle.get("freq_spec"), bundle.get("backend", "torchvision"))
         obj.scaler_spatial = bundle["scaler_spatial"]
         obj.scaler_freq = bundle["scaler_freq"]
         obj.clf = bundle["clf"]
@@ -97,6 +101,12 @@ def main():
     parser.add_argument("--freq-pool", type=int, default=1, help="频谱平均池化倍数")
     parser.add_argument(
         "--freq-scales", default="1.0", help="多尺度口径，逗号分隔，如 1.0,0.5"
+    )
+    parser.add_argument(
+        "--backend",
+        choices=["timm", "torchvision"],
+        default="torchvision",
+        help="空域特征用的主干后端，需与 features.py 提取时一致",
     )
     args = parser.parse_args()
 
@@ -125,7 +135,7 @@ def main():
             f"频域口径与缓存不匹配：按 size={args.freq_size} pool={args.freq_pool} "
             f"scales={freq_scales} 推算 {expected_dim} 维，但 {args.freq} 是 {Xf.shape[1]} 维"
         )
-    print(f"频域口径：{freq_spec} → {Xf.shape[1]} 维")
+    print(f"频域口径：{freq_spec} → {Xf.shape[1]} 维；主干后端：{args.backend}")
 
     if args.max_samples > 0:
         rng = np.random.RandomState(args.seed)
@@ -144,7 +154,7 @@ def main():
     )
     print(f"训练集 {len(y_tr)} 张，测试集 {len(y_te)} 张")
 
-    detector = FusionDetector(freq_spec).fit(Xs_tr, Xf_tr, y_tr)
+    detector = FusionDetector(freq_spec, backend=args.backend).fit(Xs_tr, Xf_tr, y_tr)
 
     for name, (a, b, labels) in {
         "训练集": (Xs_tr, Xf_tr, y_tr),
