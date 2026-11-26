@@ -62,8 +62,19 @@ def _with_negatives(train_records, test_records, seed=42, ratio=0.2):
     try:
         real_fit, real_eval = grouped_split(real_train, test_ratio=ratio, seed=seed)
     except ValueError:
-        print("[提示] 真实图太少，无法切出负类，该 fold 指标可能不可用")
-        return train_records, test_records
+        # 采样后真实图可能全部落在同一前缀分组（如 ILSVRC2012_val_*），
+        # 无法按分组切出负类；此时按文件名排序后等间隔抽一批作为测试负类，
+        # 这批数据集每张图来源唯一，不构成同源泄漏。
+        ordered = sorted(real_train, key=lambda r: r["path"])
+        n_eval = max(1, int(round(len(ordered) * ratio)))
+        if len(ordered) < 2:
+            print("[提示] 真实图太少，无法切出负类，该 fold 指标可能不可用")
+            return train_records, test_records
+        step = max(1, len(ordered) // n_eval)
+        real_eval = ordered[::step][:n_eval]
+        eval_paths = {r["path"] for r in real_eval}
+        real_fit = [r for r in ordered if r["path"] not in eval_paths]
+        print(f"[提示] 真实图分组退化，改为按文件名等间隔切出 {len(real_eval)} 张作为负类")
     return others + real_fit, test_records + real_eval
 
 
@@ -134,7 +145,7 @@ def main():
     parser.add_argument("--root", default="data/raw", help="数据根目录（未提供 --feat 时使用）")
     parser.add_argument("--feat", default="", help="空域特征缓存 npz；提供后跳过扫描与提特征")
     parser.add_argument(
-        "--freq", default="", help="频域特征缓存 npz（需与 --feat 逐行对齐），提供后按双路融合评测"
+        "--freq", default="", help="频域特征缓存 npz；单独给出时按频域单路评测，与 --feat 同给时按双路融合评测"
     )
     parser.add_argument("--model", default="resnet50", help="timm 主干名")
     parser.add_argument("--out", default="out/loo.csv", help="结果 CSV 路径")
@@ -143,7 +154,20 @@ def main():
     args = parser.parse_args()
 
     Xf_all = None
-    if args.feat:
+    if args.freq and not args.feat:
+        # 只给 --freq 时按频域单路评测：把频域缓存当作唯一特征视图，
+        # 与 --feat 指向空域缓存时等价，只是日志和口径更明确。
+        X_all, records = _records_from_cache(args.freq)
+        print(f"读取频域特征缓存：{args.freq}，按频域单路评测")
+
+        keep = list(range(len(records)))
+        if args.max_per_dir > 0:
+            kept = {r["path"] for r in _limit_per_dir(records, args.max_per_dir)}
+            keep = [i for i, r in enumerate(records) if r["path"] in kept]
+            print(f"按 --max-per-dir 每目录取 {args.max_per_dir} 张，共 {len(keep)} 张")
+        records = [records[i] for i in keep]
+        X_all = X_all[keep]
+    elif args.feat:
         X_all, records = _records_from_cache(args.feat)
         print(f"读取空域特征缓存：{args.feat}，{len(records)} 张")
 
