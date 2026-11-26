@@ -38,12 +38,20 @@ def _normalize(arr):
     return (arr - lo) / (hi - lo)
 
 
-def to_gray(path, size=None):
-    """以灰度读取图片，先归一到训练尺度，可选再缩放到 size×size。"""
+def _imread_gray(path):
+    """按原始分辨率读取灰度图（uint8），失败抛 FileNotFoundError。"""
     gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
     if gray is None:
         raise FileNotFoundError(f"无法读取图片：{path}")
-    gray = _fit_side(gray)
+    return gray
+
+
+def to_gray(path, size=None):
+    """以灰度读取图片，先归一到训练尺度，可选再缩放到 size×size。
+
+    缩放必须在 uint8 上完成（与重算缓存时的行为一致），最后才转 float32。
+    """
+    gray = _fit_side(_imread_gray(path))
     if size is not None:
         gray = cv2.resize(gray, (size, size), interpolation=cv2.INTER_AREA)
     return gray.astype(np.float32)
@@ -76,15 +84,19 @@ def spectrum_feature(path, size=128):
 
 
 def render_spectrum_png(path):
-    """渲染频谱伪彩色图，返回 BGR 的 uint8 图像。"""
-    spec = log_spectrum(to_gray(path))
+    """渲染频谱伪彩色图，返回 BGR 的 uint8 图像。
+
+    展示图按原图分辨率计算，便于和热力图叠加对齐；训练特征是 512 口径，
+    见 to_gray 与 spectrum_feature，两者互不影响。
+    """
+    spec = log_spectrum(_imread_gray(path))
     gray8 = (spec * 255.0).clip(0, 255).astype(np.uint8)
     return cv2.applyColorMap(gray8, cv2.COLORMAP_JET)
 
 
 def render_residual_png(path):
-    """渲染高通残差灰度图，返回 BGR 的 uint8 图像。"""
-    residual = highpass_residual(to_gray(path))
+    """渲染高通残差灰度图，返回 BGR 的 uint8 图像（原图分辨率，理由同上）。"""
+    residual = highpass_residual(_imread_gray(path))
     gray8 = (residual * 255.0).clip(0, 255).astype(np.uint8)
     return cv2.cvtColor(gray8, cv2.COLOR_GRAY2BGR)
 
