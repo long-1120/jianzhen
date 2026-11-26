@@ -10,6 +10,23 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+# 训练集各生成器的原生分辨率从 128 到 1024 不等，若直接对原图做 FFT，
+# 频谱形状会随分辨率变化，模型会退化成「按图片尺寸分真假」。统一长边后
+# 再变换，保证训练与推理处于同一尺度。
+TRAIN_SIDE = 512
+
+
+def _fit_side(gray, side=TRAIN_SIDE):
+    """把灰度图长边缩放到 side，保持长宽比。"""
+    h, w = gray.shape[:2]
+    if max(h, w) == side:
+        return gray
+    scale = side / max(h, w)
+    interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+    return cv2.resize(
+        gray, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=interp
+    )
+
 
 def _normalize(arr):
     """把数组线性拉伸到 0~1（float32），常值图返回全零。"""
@@ -22,10 +39,11 @@ def _normalize(arr):
 
 
 def to_gray(path, size=None):
-    """以灰度读取图片，可选缩放到 size×size。"""
+    """以灰度读取图片，先归一到训练尺度，可选再缩放到 size×size。"""
     gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
     if gray is None:
         raise FileNotFoundError(f"无法读取图片：{path}")
+    gray = _fit_side(gray)
     if size is not None:
         gray = cv2.resize(gray, (size, size), interpolation=cv2.INTER_AREA)
     return gray.astype(np.float32)
