@@ -76,11 +76,39 @@ def highpass_residual(gray):
     return _normalize(gray - blur)
 
 
-def spectrum_feature(path, size=128):
-    """频谱缩放为 size×size 后展平成一维 float32 特征。"""
-    spec = log_spectrum(to_gray(path))
+def _avg_pool(spec, pool):
+    """频谱按 pool×pool 做平均池化，用于压缩维度并抑制单像素噪声。"""
+    if pool <= 1:
+        return spec
+    h, w = spec.shape[:2]
+    h, w = h - h % pool, w - w % pool
+    return spec[:h, :w].reshape(h // pool, pool, w // pool, pool).mean(axis=(1, 3))
+
+
+def spectrum_feature(path, size=128, scale=1.0, pool=1):
+    """频谱缩放为 size×size 后展平成一维 float32 特征。
+
+    scale 会在归一化之后、做 FFT 之前再缩放一次图像，用于多尺度增广：
+    同一张图在 1× 和 0.5× 下各取一份频谱，降低对输入分辨率的敏感度。
+    """
+    gray = to_gray(path)
+    if scale != 1.0:
+        h, w = gray.shape[:2]
+        gray = cv2.resize(
+            gray,
+            (max(1, round(w * scale)), max(1, round(h * scale))),
+            interpolation=cv2.INTER_AREA,
+        )
+    spec = log_spectrum(gray)
     spec = cv2.resize(spec, (size, size), interpolation=cv2.INTER_AREA)
+    spec = _avg_pool(spec, pool)
     return spec.reshape(-1).astype(np.float32)
+
+
+def multi_scale_feature(path, scales=(1.0,), size=128, pool=1):
+    """多个尺度各取一份频谱特征后拼接，输出维度 = 尺度数 × (size/pool)²。"""
+    parts = [spectrum_feature(path, size=size, scale=s, pool=pool) for s in scales]
+    return np.concatenate(parts).astype(np.float32)
 
 
 def render_spectrum_png(path):

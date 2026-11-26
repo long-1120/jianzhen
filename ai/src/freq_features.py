@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 
 from src.features import save_cache
-from src.freq_branch import spectrum_feature
+from src.freq_branch import multi_scale_feature
 from src.datasets import scan
 
 
@@ -57,8 +57,26 @@ def main():
     parser.add_argument("--align", default="", help="空域特征 npz，指定后按它的行序提取")
     parser.add_argument("--out", default="out/freq.npz", help="输出 npz 路径（自动补 .npz）")
     parser.add_argument("--size", type=int, default=128, help="频谱缩放边长，决定特征维度")
+    parser.add_argument(
+        "--scales",
+        default="1.0",
+        help="多尺度增广，逗号分隔，如 1.0,0.5；每个尺度各出一份频谱特征",
+    )
+    parser.add_argument("--pool", type=int, default=1, help="频谱平均池化倍数，2 表示 2×2 池化")
     parser.add_argument("--limit", type=int, default=0, help="每个目录只取前 N 张，0 表示不限")
     args = parser.parse_args()
+
+    try:
+        scales = [float(s) for s in str(args.scales).split(",") if s.strip()]
+    except ValueError:
+        raise SystemExit(f"--scales 解析失败：{args.scales}，示例：1.0,0.5")
+    if not scales or any(s <= 0 for s in scales):
+        raise SystemExit(f"--scales 必须为正数：{args.scales}")
+    if args.pool < 1:
+        raise SystemExit(f"--pool 必须 >= 1：{args.pool}")
+
+    dim = (args.size // args.pool) ** 2 * len(scales)
+    print(f"频域口径：尺度 {scales}，频谱 {args.size}²，池化 {args.pool}×{args.pool} → {dim} 维")
 
     if args.align:
         records = _records_from_cache(args.align)
@@ -72,7 +90,11 @@ def main():
     feats, kept = [], []
     for r in records:
         try:
-            feats.append(spectrum_feature(r["path"], size=args.size))
+            feats.append(
+                multi_scale_feature(
+                    r["path"], scales=scales, size=args.size, pool=args.pool
+                )
+            )
             kept.append(r)
         except Exception as exc:
             print(f"[警告] 频域特征提取失败，已跳过：{r['path']}（{exc}）")
