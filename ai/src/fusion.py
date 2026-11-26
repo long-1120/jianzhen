@@ -14,10 +14,14 @@ from sklearn.preprocessing import StandardScaler
 class FusionDetector:
     """真实/生成二分类器，输出生成图概率。"""
 
-    def __init__(self):
+    # 频域特征口径：服务端按同一口径提特征，避免训练与推理维度错位
+    DEFAULT_FREQ_SPEC = {"size": 128, "pool": 1, "scales": [1.0]}
+
+    def __init__(self, freq_spec=None):
         self.scaler_spatial = None
         self.scaler_freq = None
         self.clf = None
+        self.freq_spec = dict(freq_spec or self.DEFAULT_FREQ_SPEC)
 
     def fit(self, spatial, freq, y):
         """两路特征各自标准化后拼接训练，返回自身。"""
@@ -62,6 +66,7 @@ class FusionDetector:
             "scaler_spatial": self.scaler_spatial,
             "scaler_freq": self.scaler_freq,
             "clf": self.clf,
+            "freq_spec": self.freq_spec,
         }
         joblib.dump(bundle, p)
         print(f"融合模型已保存：{p}")
@@ -71,7 +76,7 @@ class FusionDetector:
     def load(cls, path):
         """从 joblib 读取模型，返回 FusionDetector 实例。"""
         bundle = joblib.load(path)
-        obj = cls()
+        obj = cls(bundle.get("freq_spec"))
         obj.scaler_spatial = bundle["scaler_spatial"]
         obj.scaler_freq = bundle["scaler_freq"]
         obj.clf = bundle["clf"]
@@ -88,6 +93,11 @@ def main():
     parser.add_argument(
         "--max-samples", type=int, default=0, help="每类最多用多少张训练，0 表示不限"
     )
+    parser.add_argument("--freq-size", type=int, default=128, help="频域特征边长")
+    parser.add_argument("--freq-pool", type=int, default=1, help="频谱平均池化倍数")
+    parser.add_argument(
+        "--freq-scales", default="1.0", help="多尺度口径，逗号分隔，如 1.0,0.5"
+    )
     args = parser.parse_args()
 
     if not Path(args.spatial).is_file():
@@ -103,6 +113,19 @@ def main():
         raise SystemExit("空域与频域特征行数不一致，请用 --align 重新提取频域特征")
 
     Xs, Xf, y = sp["X"], fr["X"], sp["y"].astype(int)
+
+    try:
+        freq_scales = [float(s) for s in str(args.freq_scales).split(",") if s.strip()]
+    except ValueError:
+        raise SystemExit(f"--freq-scales 解析失败：{args.freq_scales}，示例：1.0,0.5")
+    freq_spec = {"size": args.freq_size, "pool": args.freq_pool, "scales": freq_scales}
+    expected_dim = (args.freq_size // args.freq_pool) ** 2 * len(freq_scales)
+    if Xf.shape[1] != expected_dim:
+        raise SystemExit(
+            f"频域口径与缓存不匹配：按 size={args.freq_size} pool={args.freq_pool} "
+            f"scales={freq_scales} 推算 {expected_dim} 维，但 {args.freq} 是 {Xf.shape[1]} 维"
+        )
+    print(f"频域口径：{freq_spec} → {Xf.shape[1]} 维")
 
     if args.max_samples > 0:
         rng = np.random.RandomState(args.seed)
@@ -121,7 +144,7 @@ def main():
     )
     print(f"训练集 {len(y_tr)} 张，测试集 {len(y_te)} 张")
 
-    detector = FusionDetector().fit(Xs_tr, Xf_tr, y_tr)
+    detector = FusionDetector(freq_spec).fit(Xs_tr, Xf_tr, y_tr)
 
     for name, (a, b, labels) in {
         "训练集": (Xs_tr, Xf_tr, y_tr),
