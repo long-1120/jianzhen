@@ -31,6 +31,9 @@ from src.fusion import FusionDetector
 MODEL_NAME = "resnet50"
 VERSION = "0.1.0"
 THRESHOLD = 0.5
+# 空域特征也必须先统一到训练尺度：不同原生分辨率下，主干前的重采样细节差异
+# 会让同一张照片的分数漂移（实测手机原图与缩到 512 后可达 0.99 与 0.02）。
+INFER_SIDE = 512
 CONFIDENCE_FLOOR = 0.6
 MAX_BYTES = 10 * 1024 * 1024
 ALLOWED_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
@@ -180,7 +183,7 @@ def _real_payload(path, started):
     backbone = _ensure_backbone()
     model, transform = backbone
 
-    Xs, ok = extract([str(path)], MODEL_NAME, backbone=backbone)
+    Xs, ok = extract([str(path)], MODEL_NAME, backbone=backbone, side=INFER_SIDE)
     if not ok:
         raise RuntimeError("无法从上传图片提取空域特征")
     freq = spectrum_feature(path).reshape(1, -1)
