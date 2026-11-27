@@ -90,6 +90,21 @@ def _iter_batches(items, batch_size):
         yield items[start : start + batch_size]
 
 
+def _fit_side_pil(im, side):
+    """把长边缩放到 side，保持长宽比；与频域分支保持同一规则。
+
+    训练集各生成器原生分辨率从 128 到 1024 不等，若不统一尺度，主干虽会把图
+    缩到 224，但重采样前的细节差异仍会让特征随原图尺寸漂移。统一长边后，
+    训练与推理都从同一尺度出发。
+    """
+    w, h = im.size
+    if max(w, h) == side:
+        return im
+    scale = side / max(w, h)
+    size = (max(1, round(w * scale)), max(1, round(h * scale)))
+    return im.resize(size, Image.LANCZOS if scale > 1 else Image.BOX)
+
+
 def extract(
     paths,
     model_name="resnet50",
@@ -98,6 +113,7 @@ def extract(
     l2_normalize=True,
     backbone=None,
     backend="auto",
+    side=None,
 ):
     """批量提取特征，返回 (X, ok_indices)。
 
@@ -130,7 +146,10 @@ def extract(
         for idx, p in enumerate(paths):
             try:
                 with Image.open(p) as im:
-                    tensors.append(transform(im.convert("RGB")))
+                    im = im.convert("RGB")
+                    if side:
+                        im = _fit_side_pil(im, side)
+                    tensors.append(transform(im))
                 ok_indices.append(idx)
             except Exception as exc:
                 print(f"[警告] 图片读取失败，已跳过：{p}（{exc}）")
@@ -182,6 +201,12 @@ def main():
         choices=["auto", "timm", "torchvision"],
         help="主干来源；Hugging Face 不可达时用 torchvision",
     )
+    parser.add_argument(
+        "--side",
+        type=int,
+        default=0,
+        help="先把图片长边缩放到该尺寸再提特征，0 表示不缩放",
+    )
     args = parser.parse_args()
 
     records = scan(args.root)
@@ -198,7 +223,10 @@ def main():
 
     paths = [r["path"] for r in records]
     start = time.perf_counter()
-    X, ok_indices = extract(paths, args.model, device=args.device, backend=args.backend)
+    X, ok_indices = extract(
+        paths, args.model, device=args.device, backend=args.backend,
+        side=args.side or None,
+    )
     elapsed = time.perf_counter() - start
 
     records = [records[i] for i in ok_indices]
