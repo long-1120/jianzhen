@@ -330,6 +330,15 @@
     .evidence-grid { grid-template-columns: 1fr; }
     .source-name { width: 84px; }
   }
+  .batch-summary { margin: 4px 0 10px; color: #44506a; font-size: 14px; }
+  .batch-list { border-top: 1px solid var(--line); }
+  .batch-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px;
+  }
+  .batch-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .batch-conf { width: 68px; text-align: right; color: #44506a; font-variant-numeric: tabular-nums; }
+  .batch-ms { width: 82px; text-align: right; color: #7a869c; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -356,11 +365,11 @@
     <h2 class="card-title">上传图像</h2>
 
     <div class="dropzone" id="dropZone" role="button" tabindex="0" aria-label="点击选择或拖拽上传图片">
-      <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp" hidden>
+      <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp" multiple hidden>
       <div class="dz-empty" id="dzEmpty">
         <div class="dz-icon" aria-hidden="true">+</div>
         <p class="dz-main">点击选择图片，或拖拽到此处</p>
-        <p class="dz-hint">支持 JPG / PNG / WEBP，单张不超过 10MB</p>
+        <p class="dz-hint">支持 JPG / PNG / WEBP，单张不超过 10MB，可多选批量检测</p>
       </div>
       <div class="dz-preview" id="dzPreview" hidden>
         <img id="thumb" alt="待检测图片预览">
@@ -434,6 +443,12 @@
     </div>
   </section>
 
+  <section class="card" id="batchCard" hidden>
+    <h2 class="card-title">批量检测结果</h2>
+    <p class="batch-summary" id="batchSummary"></p>
+    <div class="batch-list" id="batchList"></div>
+  </section>
+
   <footer class="disclaimer">检测结果为技术辅助线索，不构成鉴定结论，请结合人工复核使用。</footer>
 </main>
 
@@ -451,7 +466,7 @@
     unknown: { text: '结果不可信', cls: 'badge-unknown', level: 'level-unknown' }
   };
 
-  var state = { file: null, previewUrl: null, busy: false };
+  var state = { files: [], previewUrl: null, busy: false };
 
   var els = {
     statusDot: document.getElementById('statusDot'),
@@ -474,7 +489,10 @@
     confidenceValue: document.getElementById('confidenceValue'),
     confidenceBar: document.getElementById('confidenceBar'),
     scoreNote: document.getElementById('scoreNote'),
-    sourceList: document.getElementById('sourceList')
+    sourceList: document.getElementById('sourceList'),
+    batchCard: document.getElementById('batchCard'),
+    batchSummary: document.getElementById('batchSummary'),
+    batchList: document.getElementById('batchList')
   };
 
   /* ---------- 通用提示 ---------- */
@@ -554,35 +572,75 @@
     return bytes + ' B';
   }
 
-  function setFile(file) {
+  function idleDetectText() {
+    return state.files.length > 1
+      ? '批量检测（' + state.files.length + ' 张）'
+      : '开始检测';
+  }
+
+  function hideBatch() {
+    els.batchCard.hidden = true;
+    els.batchSummary.textContent = '';
+    els.batchList.textContent = '';
+  }
+
+  function setFiles(fileList) {
     clearError();
-    var problem = validateFile(file);
-    if (problem) {
-      showError(problem);
+    var all = Array.prototype.slice.call(fileList || []);
+    if (!all.length) return;
+
+    var accepted = [];
+    var rejected = [];
+    all.forEach(function (file) {
+      var problem = validateFile(file);
+      if (problem) {
+        rejected.push(file.name + '（' + problem + '）');
+      } else {
+        accepted.push(file);
+      }
+    });
+
+    if (!accepted.length) {
+      showError('没有可用的图片：' + rejected[0]);
       return;
+    }
+    if (rejected.length) {
+      showError('已忽略 ' + rejected.length + ' 个文件：' + rejected[0]);
     }
 
     if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
-    state.file = file;
-    state.previewUrl = URL.createObjectURL(file);
+    state.files = accepted;
+    state.previewUrl = URL.createObjectURL(accepted[0]);
+
+    var multiple = accepted.length > 1;
+    var totalBytes = 0;
+    accepted.forEach(function (f) { totalBytes += f.size; });
 
     els.thumb.src = state.previewUrl;
-    els.fileName.textContent = file.name;
-    els.fileSize.textContent = formatSize(file.size);
+    els.fileName.textContent = multiple
+      ? accepted[0].name + ' 等 ' + accepted.length + ' 张'
+      : accepted[0].name;
+    els.fileSize.textContent = multiple
+      ? '共 ' + formatSize(totalBytes)
+      : formatSize(accepted[0].size);
     els.dzEmpty.hidden = true;
     els.dzPreview.hidden = false;
 
     els.detectBtn.disabled = false;
     els.resetBtn.disabled = false;
-    els.actionHint.textContent = '图片已就绪，点击「开始检测」';
+    els.detectBtn.textContent = idleDetectText();
+    els.actionHint.textContent = multiple
+      ? '已选 ' + accepted.length + ' 张，点击「批量检测」'
+      : '图片已就绪，点击「开始检测」';
 
     hideResult();
+    hideBatch();
   }
 
   function resetAll() {
     if (state.busy) return;
     if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
-    state.file = null;
+    state.files = [];
     state.previewUrl = null;
 
     els.thumb.removeAttribute('src');
@@ -591,10 +649,12 @@
     els.fileInput.value = '';
     els.detectBtn.disabled = true;
     els.resetBtn.disabled = true;
+    els.detectBtn.textContent = '开始检测';
     els.actionHint.textContent = '';
 
     clearError();
     hideResult();
+    hideBatch();
   }
 
   /* ---------- 结果渲染 ---------- */
@@ -740,21 +800,47 @@
 
   function setBusy(busy) {
     state.busy = busy;
-    els.detectBtn.disabled = busy || !state.file;
-    els.resetBtn.disabled = busy || !state.file;
+    els.detectBtn.disabled = busy || !state.files.length;
+    els.resetBtn.disabled = busy || !state.files.length;
     els.detectBtn.classList.toggle('loading', busy);
-    els.detectBtn.textContent = busy ? '检测中…' : '开始检测';
+    els.detectBtn.textContent = busy ? '检测中…' : idleDetectText();
     if (busy) {
       els.actionHint.textContent = '正在请求推理服务，请稍候…';
     } else {
-      els.actionHint.textContent = state.file ? '图片已就绪，点击「开始检测」' : '';
+      els.actionHint.textContent = state.files.length
+        ? (state.files.length > 1
+            ? '已选 ' + state.files.length + ' 张，点击「批量检测」'
+            : '图片已就绪，点击「开始检测」')
+        : '';
     }
   }
 
-  function startDetect() {
-    if (state.busy || !state.file) return;
+  function parseDetect(res) {
+    return res.text().then(function (text) {
+      var data = null;
+      if (text) {
+        try { data = JSON.parse(text); } catch (e) { data = null; }
+      }
 
-    var file = state.file;
+      if (!res.ok) {
+        var detail = data && typeof data.detail === 'string' && data.detail
+          ? data.detail
+          : '检测失败（HTTP ' + res.status + '）';
+        throw new Error(detail);
+      }
+      if (!data) throw new Error('检测服务返回内容无法解析');
+      return data;
+    });
+  }
+
+  function startDetect() {
+    if (state.busy || !state.files.length) return;
+    if (state.files.length > 1) {
+      runBatch(state.files.slice());
+      return;
+    }
+
+    var file = state.files[0];
     clearError();
     setBusy(true);
 
@@ -762,23 +848,7 @@
     form.append('file', file, file.name);
 
     fetch('/api/detect', { method: 'POST', body: form })
-      .then(function (res) {
-        return res.text().then(function (text) {
-          var data = null;
-          if (text) {
-            try { data = JSON.parse(text); } catch (e) { data = null; }
-          }
-
-          if (!res.ok) {
-            var detail = data && typeof data.detail === 'string' && data.detail
-              ? data.detail
-              : '检测失败（HTTP ' + res.status + '）';
-            throw new Error(detail);
-          }
-          if (!data) throw new Error('检测服务返回内容无法解析');
-          return data;
-        });
-      })
+      .then(parseDetect)
       .then(function (data) {
         renderResult(data);
         els.resultCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -789,6 +859,118 @@
       .finally(function () {
         setBusy(false);
       });
+  }
+
+  function runBatch(files) {
+    clearError();
+    hideResult();
+    els.batchCard.hidden = false;
+    els.batchList.textContent = '';
+    els.batchSummary.textContent = '正在检测 0 / ' + files.length + '…';
+    setBusy(true);
+
+    var results = [];
+    var index = 0;
+    var startedAt = performance.now();
+
+    function step() {
+      if (index >= files.length) {
+        finish();
+        return;
+      }
+
+      var file = files[index];
+      els.batchSummary.textContent = '正在检测 ' + (index + 1) + ' / ' + files.length + '：' + file.name;
+      els.detectBtn.textContent = '批量检测中 ' + (index + 1) + '/' + files.length;
+
+      var form = new FormData();
+      form.append('file', file, file.name);
+      var t0 = performance.now();
+
+      fetch('/api/detect', { method: 'POST', body: form })
+        .then(parseDetect)
+        .then(function (data) {
+          results.push({ name: file.name, ok: true, data: data, ms: performance.now() - t0 });
+        })
+        .catch(function (err) {
+          results.push({ name: file.name, ok: false, error: humanError(err), ms: performance.now() - t0 });
+        })
+        .then(function () {
+          index += 1;
+          step();
+        });
+    }
+
+    function finish() {
+      var totalMs = performance.now() - startedAt;
+      var okCount = 0;
+      var serverMs = [];
+      results.forEach(function (r) {
+        if (!r.ok) return;
+        okCount += 1;
+        var v = Number(r.data && r.data.elapsed_ms);
+        if (isFinite(v)) serverMs.push(v);
+      });
+      var failCount = results.length - okCount;
+      var range = serverMs.length
+        ? Math.round(Math.min.apply(null, serverMs)) + '~' + Math.round(Math.max.apply(null, serverMs)) + ' ms'
+        : '—';
+
+      els.batchSummary.textContent =
+        results.length + ' 张完成｜成功 ' + okCount + ' / 失败 ' + failCount +
+        '｜总耗时 ' + (totalMs / 1000).toFixed(1) + ' s｜单张推理 ' + range;
+
+      results.forEach(function (r) {
+        els.batchList.appendChild(batchRow(r));
+      });
+
+      setBusy(false);
+      els.batchCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    step();
+  }
+
+  function batchRow(result) {
+    var row = document.createElement('div');
+    row.className = 'batch-row';
+
+    var name = document.createElement('span');
+    name.className = 'batch-name';
+    name.textContent = result.name;
+
+    var badge = document.createElement('span');
+    badge.className = 'badge';
+
+    var conf = document.createElement('span');
+    conf.className = 'batch-conf';
+
+    if (result.ok) {
+      var verdict = String(result.data && result.data.verdict || '').toLowerCase();
+      var meta = VERDICT_MAP[verdict] || VERDICT_MAP.unknown;
+      badge.classList.add(meta.cls);
+      badge.textContent = meta.text;
+
+      var c = Number(result.data && result.data.confidence);
+      if (!isFinite(c)) c = 0;
+      c = Math.min(Math.max(c, 0), 1);
+      conf.textContent = (c * 100).toFixed(1) + '%';
+    } else {
+      badge.classList.add('badge-unknown');
+      badge.textContent = '失败';
+      conf.textContent = '—';
+      row.title = result.error;
+    }
+
+    var ms = document.createElement('span');
+    ms.className = 'batch-ms';
+    ms.textContent = Math.round(result.ms) + ' ms';
+
+    row.appendChild(name);
+    row.appendChild(badge);
+    row.appendChild(conf);
+    row.appendChild(ms);
+    return row;
   }
 
   /* ---------- 事件绑定 ---------- */
@@ -825,12 +1007,12 @@
     els.dropZone.classList.remove('dragover');
     if (state.busy) return;
     var files = e.dataTransfer && e.dataTransfer.files;
-    if (files && files.length) setFile(files[0]);
+    if (files && files.length) setFiles(files);
   });
 
   els.fileInput.addEventListener('change', function () {
     var files = els.fileInput.files;
-    if (files && files.length) setFile(files[0]);
+    if (files && files.length) setFiles(files);
     els.fileInput.value = '';
   });
 
