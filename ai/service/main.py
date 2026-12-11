@@ -41,9 +41,12 @@ from src.explain import (
     residual_data_url,
     spectrum_data_url,
 )
-from src.features import extract, load_backbone
 from src.freq_branch import spectrum_feature
 from src.settings import require as cfg
+
+# 注意：这里**不** import src.features。它一 import 就会拉起 torch/timm，
+# 而 mock 演示模式的用途正是"没有模型、没装重型依赖也能联调界面"。
+# 真实推理路径在 _ensure_backbone / _real_payload 里按需导入。
 
 logger = logging.getLogger("jianzhen.service")
 
@@ -203,6 +206,9 @@ def _runtime(request: Request) -> Runtime:
 
 def _ensure_backbone(runtime: Runtime):
     if runtime.backbone is None:
+        # 按需导入：只有真实推理才需要 torch/timm（见模块顶部的说明）
+        from src.features import load_backbone
+
         # 默认 auto：先试 timm，网络不通时自动回退 torchvision；可用环境变量强制指定
         backend = os.environ.get("JIANZHEN_BACKEND", "auto")
         runtime.backbone = load_backbone(MODEL_NAME, backend=backend)
@@ -261,6 +267,8 @@ def _tracer_input(runtime: Runtime, x_spatial, x_freq):
 
 
 def _real_payload(runtime: Runtime, path, started):
+    from src.features import extract  # 按需导入：mock 模式不该被迫装 torch
+
     backbone = _ensure_backbone(runtime)
     model, transform = backbone
 

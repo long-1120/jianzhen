@@ -55,6 +55,11 @@ python -m uvicorn service.main:app --host 127.0.0.1 --port 8001
 此时响应里 `mode` 为 `mock`，页面会强制显示 MOCK 横幅与水印。
 `JIANZHEN_REQUIRE_MODEL=0` 可退回“缺模型自动 mock”的旧行为，仅用于本地调试。
 
+演示模式**不需要 torch/timm**：频谱图与残差图仍由上传图真实计算（只需 opencv），
+torch 只在真实推理（加载主干、出热力图）时才按需导入——否则"没有模型时先装几个 GB
+的依赖才能看界面"，演示模式就没有意义了。该性质由
+`ai/tests/test_service_contract.py::test_mock_mode_does_not_need_torch` 守住。
+
 运行参数（模型名、推理长边、兜底阈值、置信度下限、大小上限、监听地址）统一写在
 `ai/configs/base.yaml`，由 `ai/src/settings.py` 读取；代码里不再保留业务常量，
 配置缺字段会直接启动失败（见 `ai/tests/test_settings.py`）。

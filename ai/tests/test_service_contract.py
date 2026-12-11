@@ -3,7 +3,8 @@
 为什么需要它：前后端靠这份契约并行开发，字段被谁悄悄删掉或改名，页面不会报错，
 只会显示空白——这类问题只有测试能拦住。
 
-依赖 fastapi + httpx + torch（service.main 导入链需要），缺依赖时整份跳过。
+依赖 fastapi + httpx + opencv；**不需要 torch**——mock 演示模式的意义就是"没有模型、
+没装重型依赖也能联调"，这条性质本身由 test_mock_mode_does_not_need_torch 守住。
 """
 
 import logging
@@ -17,7 +18,6 @@ import pytest
 
 pytest.importorskip("fastapi", reason="服务契约测试依赖 fastapi")
 pytest.importorskip("httpx", reason="TestClient 依赖 httpx")
-pytest.importorskip("torch", reason="service.main 的导入链依赖 torch")
 pytest.importorskip("cv2", reason="三视图计算依赖 opencv")
 
 from fastapi import HTTPException  # noqa: E402
@@ -252,6 +252,57 @@ def test_requests_before_startup_get_503():
         svc._runtime(request)
 
     assert exc.value.status_code == 503
+
+
+def test_mock_mode_does_not_need_torch():
+    """mock 演示模式必须能在"没装 torch/timm"的机器上跑起来。
+
+    scripts/start_all.bat 在找不到模型包时会走 JIANZHEN_MOCK=1 这条路；如果服务
+    在 import 期就拉起 torch，演示模式等于必须先装几个 GB 的依赖——那它就没意义了。
+    这里用子进程把 torch/timm/torchvision/pytorch_grad_cam 全部拦掉，再跑一次
+    完整的 /infer，确认频谱与残差仍由上传图真实算出。
+    """
+    if any(path.is_file() for path in svc.DETECTOR_CANDIDATES):
+        pytest.skip("本地存在模型包，本用例假设无模型（仓库不入库 ai/models/）")
+
+    code = """
+import importlib.abc, io, os, sys
+
+BLOCKED = {"torch", "timm", "torchvision", "pytorch_grad_cam"}
+
+
+class Blocker(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if name.split(".")[0] in BLOCKED:
+            raise ImportError("blocked for test: " + name)
+        return None
+
+
+sys.meta_path.insert(0, Blocker())
+os.environ["JIANZHEN_MOCK"] = "1"
+
+from PIL import Image
+from fastapi.testclient import TestClient
+from service import main as m
+
+buf = io.BytesIO()
+Image.new("RGB", (64, 64), color=(120, 90, 60)).save(buf, format="PNG")
+
+with TestClient(m.app) as c:
+    body = c.post("/infer", files={"file": ("a.png", buf.getvalue(), "image/png")}).json()
+
+assert body["mode"] == "mock", body
+assert body["images"]["spectrum"].startswith("data:image/png;base64,")
+assert body["images"]["residual"].startswith("data:image/png;base64,")
+print("MOCK_NO_TORCH_OK")
+"""
+    env = {k: v for k, v in os.environ.items() if k not in {"JIANZHEN_REQUIRE_MODEL"}}
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=str(AI_DIR), capture_output=True, text=True, env=env
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "MOCK_NO_TORCH_OK" in result.stdout
 
 
 # ── C8 错误不外泄 + CORS 白名单 ─────────────────────────────

@@ -1,6 +1,7 @@
 """可解释性输出的单元测试：data URL 合法性、长边压缩、失败兜底。
 
-explain 依赖 torch（_ScoreModel），缺依赖时整份跳过。
+explain 只在出热力图时才 import torch（见 src/explain.py），其余三路可视化只依赖
+opencv——mock 演示模式正是靠这一点才能在没装 torch 的机器上跑起来。
 """
 
 import base64
@@ -9,7 +10,6 @@ import numpy as np
 import pytest
 
 cv2 = pytest.importorskip("cv2", reason="explain 依赖 opencv")
-pytest.importorskip("torch", reason="explain 依赖 torch")
 
 from src import explain  # noqa: E402
 
