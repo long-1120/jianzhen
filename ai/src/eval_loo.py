@@ -23,7 +23,6 @@ import numpy as np
 from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
 
 from .datasets import dedup, grouped_split, loo_split, scan
-from .features import extract
 from .fusion import FusionDetector
 from .probe import train
 from .settings import AI_DIR
@@ -240,6 +239,11 @@ def main():
         if Xf_all is not None:
             Xf_all = Xf_all[keep]
     else:
+        # 只有"现场扫描图片再提特征"这条分支需要 torch/timm。带 --feat 走缓存时整条
+        # 链路与主干无关，所以 import 放在分支里：否则用缓存出表也要先装几个 GB 的依赖，
+        # 缓存这个逃生口就白开了（也正是为了能脱离主干测试这条链路）。
+        from .features import extract
+
         records = _limit_per_dir(scan(args.root), args.max_per_dir)
         records = dedup(records)
         print(f"数据集：{len(records)} 张，生成器：{sorted({r['generator'] for r in records})}")

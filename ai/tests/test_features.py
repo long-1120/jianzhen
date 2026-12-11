@@ -1,12 +1,12 @@
 """特征预处理的单元测试：长边归一化与分批。
 
-features 模块在导入时会拉起 timm/torch，缺依赖时整份跳过。
+这两个函数只用 PIL，不碰主干；features 模块导入时需要 torch（timm 已改为按需导入，
+见 src/features.py），缺 torch 时整份跳过。
 """
 
 import pytest
 
 pytest.importorskip("torch", reason="features 依赖 torch")
-pytest.importorskip("timm", reason="features 依赖 timm")
 
 from PIL import Image  # noqa: E402
 

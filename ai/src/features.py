@@ -14,11 +14,14 @@ import time
 from pathlib import Path
 
 import numpy as np
-import timm
 import torch
 from PIL import Image
 
 from .datasets import scan
+
+# timm / torchvision 只在"真的要加载主干"时才 import（见 _load_timm / _load_torchvision）。
+# 理由：服务端与测试都可以传入已加载的 backbone（extract(backbone=...)），那条路径
+# 根本不碰 timm；把 import 提到模块顶层会让"只用纯函数"的人也必须装上 timm。
 
 
 # torchvision 后端支持的模型名 → (构造函数名, 权重枚举名)
@@ -31,6 +34,8 @@ _TORCHVISION_MODELS = {
 
 def _load_timm(model_name, device):
     """用 timm 加载冻结主干。"""
+    import timm
+
     model = timm.create_model(model_name, pretrained=True, num_classes=0)
     model.eval()
     model.to(device)
