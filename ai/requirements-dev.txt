@@ -1,0 +1,6 @@
+# 测试工具，可叠加在任一环境上：
+#   轻量：pip install -r requirements-test-light.txt -r requirements-dev.txt
+#   完整：pip install -r requirements.txt -r requirements-dev.txt
+
+pytest>=8.0
+httpx>=0.27          # fastapi 的 TestClient 需要

@@ -131,6 +131,27 @@ python -m src.eval_loo --root data/raw --model resnet50 --out out/loo.csv
 python -m src.export_onnx --model resnet50 --out models/backbone.onnx
 ```
 
+## 测试
+
+```bash
+cd ai
+
+# 轻量环境（不含 torch，一两分钟）：纯计算用例，快速反馈
+pip install -r requirements-test-light.txt -r requirements-dev.txt
+python -m pytest tests -q -rs
+
+# 完整环境（含 torch）：全量用例，含 /infer 契约测试
+pip install -r requirements.txt -r requirements-dev.txt
+python -m pytest tests -q -rs
+```
+
+共 51 个用例，覆盖：配置生效与 fail fast、数据集扫描/去重/划分、频域分支的形状与维度固定、
+融合判决器的单调性与存取一致、溯源器 Top-3 与拒识、`/infer` 字段契约与 mock 的 fail-fast 行为。
+
+CI 有两个 job：`unit` 用轻量环境做快速反馈；`full` 装完整依赖跑全量，并额外检查
+**不允许出现 skip**（`scripts/check_no_skip.py`）——依赖缺失时 pytest 会静默跳过，
+“没跑”不能算“通过”。
+
 ## 打包与离线准备
 
 ```powershell

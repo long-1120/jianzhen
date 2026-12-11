@@ -1,0 +1,80 @@
+"""频域分支的单元测试：形状、取值范围、维度固定。
+
+依赖 opencv + numpy；缺依赖时整份跳过（skip 会如实显示，不当作通过）。
+"""
+
+import numpy as np
+import pytest
+
+cv2 = pytest.importorskip("cv2", reason="频域分支依赖 opencv")
+
+from src import freq_branch  # noqa: E402
+
+
+def _write_img(path, height, width, seed=0):
+    rng = np.random.default_rng(seed)
+    img = rng.integers(0, 256, size=(height, width, 3), dtype=np.uint8)
+    assert cv2.imwrite(str(path), img)
+    return path
+
+
+def test_log_spectrum_keeps_shape_and_normalizes_to_0_1():
+    rng = np.random.default_rng(1)
+    gray = rng.random((64, 48), dtype=np.float32) * 255
+
+    spec = freq_branch.log_spectrum(gray)
+
+    assert spec.shape == gray.shape
+    assert spec.dtype == np.float32
+    assert float(spec.min()) == pytest.approx(0.0)
+    assert float(spec.max()) == pytest.approx(1.0)
+
+
+def test_log_spectrum_of_constant_image_is_all_zero():
+    """常值图没有频率信息，归一化必须退化成全零而不是除零。"""
+    gray = np.full((32, 32), 7.0, dtype=np.float32)
+
+    spec = freq_branch.log_spectrum(gray)
+
+    assert np.all(spec == 0.0)
+
+
+def test_highpass_residual_keeps_shape_and_range():
+    rng = np.random.default_rng(2)
+    gray = rng.random((80, 60), dtype=np.float32) * 255
+
+    residual = freq_branch.highpass_residual(gray)
+
+    assert residual.shape == gray.shape
+    assert float(residual.min()) >= 0.0
+    assert float(residual.max()) <= 1.0
+
+
+def test_to_gray_normalizes_long_side_to_train_side(tmp_path):
+    """训练与推理必须落在同一尺度：长边统一到 512。"""
+    path = _write_img(tmp_path / "wide.png", 300, 1000, seed=3)
+
+    gray = freq_branch.to_gray(path)
+
+    assert max(gray.shape) == freq_branch.TRAIN_SIDE
+    # 长宽比保持（允许取整误差）
+    assert abs(gray.shape[1] / gray.shape[0] - 1000 / 300) < 0.02
+
+
+def test_spectrum_feature_dimension_is_fixed_regardless_of_input_size(tmp_path):
+    """不同原生分辨率必须得到同样维度的特征，否则模型会退化成按尺寸分真假。"""
+    small = _write_img(tmp_path / "small.png", 128, 128, seed=4)
+    large = _write_img(tmp_path / "large.png", 600, 800, seed=5)
+
+    feat_small = freq_branch.spectrum_feature(small, size=128)
+    feat_large = freq_branch.spectrum_feature(large, size=128)
+
+    assert feat_small.shape == (128 * 128,)
+    assert feat_large.shape == (128 * 128,)
+    assert feat_small.dtype == np.float32
+    assert feat_large.dtype == np.float32
+
+
+def test_to_gray_missing_file_raises(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        freq_branch.to_gray(tmp_path / "nope.png")
