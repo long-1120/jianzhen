@@ -48,10 +48,11 @@ jobs:
           cache: pip
           cache-dependency-path: ai/requirements.txt
       - name: 安装系统依赖
-        # pillow 13.0.0 只有源码包，需要头文件；opencv-python 需要 libGL/libglib
+        # 完整环境用的是 opencv-python（非 headless），在容器里需要 libGL/libglib；
+        # libjpeg/zlib 是给"某个 pin 只提供源码包"时兜底的
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libgl1 libglib2.0-0
+          sudo apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libjpeg-dev zlib1g-dev
       - name: 安装完整依赖
         run: |
           python -m pip install --upgrade pip

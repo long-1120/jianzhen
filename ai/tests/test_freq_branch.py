@@ -30,13 +30,29 @@ def test_log_spectrum_keeps_shape_and_normalizes_to_0_1():
     assert float(spec.max()) == pytest.approx(1.0)
 
 
-def test_log_spectrum_of_constant_image_is_all_zero():
-    """常值图没有频率信息，归一化必须退化成全零而不是除零。"""
+def test_log_spectrum_of_constant_image_is_a_single_dc_peak():
+    """常值图没有纹理，频谱应当只有一个直流峰：中心为 1，其余接近 0。
+
+    （一开始把这条写成"整张全零"，是错的：直流分量远大于其余分量，
+    归一化后中心是 1，全零只会出现在输入本身恒定的情况，见下一条。）
+    """
     gray = np.full((32, 32), 7.0, dtype=np.float32)
 
     spec = freq_branch.log_spectrum(gray)
 
-    assert np.all(spec == 0.0)
+    assert spec.shape == gray.shape
+    center = (gray.shape[0] // 2, gray.shape[1] // 2)  # fftshift 后直流在中心
+    assert spec[center] == pytest.approx(1.0)
+    masked = spec.copy()
+    masked[center] = 0.0
+    assert float(masked.max()) < 1e-3
+
+
+def test_normalize_of_constant_array_returns_zeros():
+    """输入本身恒定（hi-lo≈0）时必须退化成全零，而不是除零。"""
+    arr = np.full((8, 8), 3.0, dtype=np.float32)
+
+    assert np.all(freq_branch._normalize(arr) == 0.0)
 
 
 def test_highpass_residual_keeps_shape_and_range():
