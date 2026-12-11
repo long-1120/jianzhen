@@ -1,18 +1,30 @@
-# 基础配置：路径、特征主干、判决阈值
-data_root: ai/data/raw
-cache_dir: out
+# 鉴真运行参数 —— 本文件是这些参数的唯一来源，代码里不再重复定义。
+# 读取入口：ai/src/settings.py（service/main.py 从这里取，不留兜底默认值）。
+# 缺字段会直接启动失败；需要临时覆盖时用环境变量 JIANZHEN_CONFIG 指向另一份 yaml。
+#
+# 不在本文件里的东西（避免再出现"写了没人读"的字段）：
+#   - 数据目录与生成器清单：见 docs/data.md，各训练脚本用 CLI 参数指定
+#   - 缓存目录：各脚本的 --out 参数
 
-model_name: resnet50
-image_size: 224
-batch_size: 32
-threshold: 0.5
+model:
+  name: resnet50
+  # 训练侧特征提取：把长边缩放到 image_size 后送入冻结主干
+  image_size: 224
+  batch_size: 32
 
-# 生成器目录名，real 为真实图目录
-# 当前本地数据只有 CIFAKE 的 real / sd14；sd15、sdxl、midjourney 待补
-# 注意：scan()、eval_loo 均动态扫描目录，不读本字段；此处仅作约定与文档说明
-generators:
-  - real
-  - sd14
+infer:
+  # 推理侧长边，必须与训练时的预处理规则一致。
+  # 不同原生分辨率下，主干前的重采样细节差异会让同一张照片的分数漂移
+  # （实测手机原图与缩到 512 后可达 0.99 与 0.02）。
+  side: 512
+  # 兜底阈值：仅当模型包未携带 threshold 时使用。
+  # 权威值由 src/calibrate.py 按误报率约束选出并写入模型包；改这里不会覆盖模型包里的值。
+  threshold: 0.5
+  # 置信度低于该值时输出 unknown，不硬给真假
+  confidence_floor: 0.6
+  # 单张上传大小上限（字节），与 web 端 application.yml 的 10MB 保持一致
+  max_bytes: 10485760
+  allowed_suffixes: [".jpg", ".jpeg", ".png", ".webp"]
 
 service:
   host: 127.0.0.1

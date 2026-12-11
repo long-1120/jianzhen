@@ -8,6 +8,10 @@
 
 留出集只含生成图时 AUC/AP 没有负类，故从训练集的真实图中分组切出一小部分补入
 测试集（见 _with_negatives），保证每个 fold 的指标都能计算。
+
+阈值口径：默认从模型包读取线上判决用的 threshold（由 src/calibrate.py 校准写入），
+保证"报告里的指标"与"系统真实行为"同源；读不到时要求显式传 --threshold，
+不再悄悄用固定 0.5。CSV 与控制台输出都会写明本次评测所用的阈值。
 """
 
 import argparse
@@ -21,9 +25,10 @@ from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_sco
 from .datasets import dedup, grouped_split, loo_split, scan
 from .features import extract
 from .fusion import FusionDetector
-from .probe import evaluate, train
+from .probe import train
+from .settings import AI_DIR
 
-HEADER = ["留出生成器", "ACC", "AUC", "AP", "样本数"]
+HEADER = ["留出生成器", "阈值", "ACC", "AUC", "AP", "样本数"]
 
 
 def _limit_per_dir(records, limit):
@@ -80,24 +85,67 @@ def _records_from_cache(npz_path):
     return data["X"].astype(np.float32), records
 
 
-def _proba_metrics(y, proba):
-    """按固定 0.5 阈值计算 ACC/AUC/AP；单一类别时返回 None。"""
+def _resolve_threshold(value, detector):
+    """确定本次评测使用的阈值，并与线上判决同源。
+
+    线上用的是模型包里的 threshold（由 src/calibrate.py 按误报率约束选出并写入），
+    这里默认读同一个值。读不到就要求显式传 --threshold —— 悄悄退回 0.5 会让
+    "留一生成器准确率 X%"这句话对应不上系统真实行为，而且没人会发现。
+
+    返回 (阈值, 来源说明)。
+    """
+    if value != "auto":
+        try:
+            threshold = float(value)
+        except ValueError:
+            raise SystemExit(f"--threshold 不是数字：{value}")
+        if not 0.0 < threshold < 1.0:
+            raise SystemExit(f"--threshold 必须在 (0, 1) 之间：{threshold}")
+        return threshold, "命令行 --threshold"
+
+    path = Path(detector)
+    if not path.is_absolute():
+        path = AI_DIR / path
+    if not path.is_file():
+        raise SystemExit(
+            f"未找到模型包 {path}，无法确定线上阈值。\n"
+            "请先训练并校准模型，或用 --threshold 显式指定本次评测的阈值。"
+        )
+
+    import joblib
+
+    bundle = joblib.load(path)
+    if not isinstance(bundle, dict) or "threshold" not in bundle:
+        raise SystemExit(
+            f"{path} 未携带 threshold（模型包未经 src/calibrate.py 校准）。\n"
+            "请先运行：python -m src.calibrate --detector models/detector.joblib\n"
+            "或用 --threshold 显式指定本次评测的阈值。"
+        )
+    return float(bundle["threshold"]), f"模型包 {path.name}"
+
+
+def _proba_metrics(y, proba, threshold):
+    """按给定阈值计算 ACC/AUC/AP；单一类别时返回 None。
+
+    阈值必须显式传入：评测口径与线上判决必须同源，写死 0.5 会让报告失去意义。
+    """
     y = np.asarray(y).astype(int)
     if len(np.unique(y)) < 2:
         print("[提示] 评测集只有单一类别，ACC/AUC/AP 无意义，跳过指标计算")
         return None
     proba = np.asarray(proba, dtype=np.float32)
     return {
-        "acc": float(accuracy_score(y, (proba >= 0.5).astype(int))),
+        "acc": float(accuracy_score(y, (proba >= threshold).astype(int))),
         "auc": float(roc_auc_score(y, proba)),
         "ap": float(average_precision_score(y, proba)),
     }
 
 
-def _run_fold(name, train_records, test_records, X_all, index_of, Xf_all=None):
+def _run_fold(name, train_records, test_records, X_all, index_of, threshold, Xf_all=None):
     """在给定划分上训练并评测，返回一行结果。
 
     Xf_all 为空时用空域单路线性探针，否则用双分支融合模型（与线上判决一致）。
+    两条路线都走 _proba_metrics，用同一个 threshold 判定，避免口径分叉。
     """
     train_idx = [index_of[r["path"]] for r in train_records]
     test_idx = [index_of[r["path"]] for r in test_records]
@@ -107,21 +155,30 @@ def _run_fold(name, train_records, test_records, X_all, index_of, Xf_all=None):
     print(f"[进度] 留出集 = {name}：训练 {len(train_idx)} 张，测试 {len(test_idx)} 张 ...")
     if Xf_all is None:
         model = train(X_all[train_idx], y_train)
-        metrics = evaluate(model, X_all[test_idx], y_test)
+        proba = model.predict_proba(X_all[test_idx])[:, 1]
     else:
         model = FusionDetector().fit(X_all[train_idx], Xf_all[train_idx], y_train)
-        metrics = _proba_metrics(y_test, model.score(X_all[test_idx], Xf_all[test_idx]))
+        proba = model.score(X_all[test_idx], Xf_all[test_idx])
+    metrics = _proba_metrics(y_test, proba, threshold)
 
     if metrics is None:
         print("[提示] 该 fold 指标不可用（测试集只有单一类别）")
-        return {"name": name, "acc": None, "auc": None, "ap": None, "n": len(test_idx)}
+        return {
+            "name": name,
+            "threshold": threshold,
+            "acc": None,
+            "auc": None,
+            "ap": None,
+            "n": len(test_idx),
+        }
 
     print(
-        f"[结果] 留出集 = {name}：ACC={metrics['acc']:.4f} "
+        f"[结果] 留出集 = {name}：阈值={threshold:.2f} ACC={metrics['acc']:.4f} "
         f"AUC={metrics['auc']:.4f} AP={metrics['ap']:.4f}"
     )
     return {
         "name": name,
+        "threshold": threshold,
         "acc": metrics["acc"],
         "auc": metrics["auc"],
         "ap": metrics["ap"],
@@ -140,7 +197,20 @@ def main():
     parser.add_argument("--out", default="out/loo.csv", help="结果 CSV 路径")
     parser.add_argument("--max-per-dir", type=int, default=0, help="每个目录最多取 N 张，0 不限")
     parser.add_argument("--device", default="cpu", help="cpu 或 cuda")
+    parser.add_argument(
+        "--threshold",
+        default="auto",
+        help="判决阈值；auto 表示读取模型包里的线上阈值（与线上一致），也可显式给数字",
+    )
+    parser.add_argument(
+        "--detector",
+        default="models/detector.joblib",
+        help="--threshold auto 时读取阈值的模型包（相对 ai/ 目录）",
+    )
     args = parser.parse_args()
+
+    threshold, threshold_source = _resolve_threshold(args.threshold, args.detector)
+    print(f"本次评测阈值 = {threshold:.2f}（来源：{threshold_source}）")
 
     Xf_all = None
     if args.feat:
@@ -194,11 +264,15 @@ def main():
         train_records, test_records = loo_split(records, gen)
         # 测试集只含生成图时补入少量真实图，否则 AUC/AP 无负类可用
         train_records, test_records = _with_negatives(train_records, test_records)
-        rows.append(_run_fold(gen, train_records, test_records, X_all, index_of, Xf_all))
+        rows.append(
+            _run_fold(gen, train_records, test_records, X_all, index_of, threshold, Xf_all)
+        )
 
     train_records, test_records = grouped_split(records)
     rows.append(
-        _run_fold("同分布分组", train_records, test_records, X_all, index_of, Xf_all)
+        _run_fold(
+            "同分布分组", train_records, test_records, X_all, index_of, threshold, Xf_all
+        )
     )
 
     out = Path(args.out)
@@ -208,17 +282,25 @@ def main():
         writer.writerow(HEADER)
         for row in rows:
             writer.writerow(
-                [row["name"], _fmt(row["acc"]), _fmt(row["auc"]), _fmt(row["ap"]), row["n"]]
+                [
+                    row["name"],
+                    f"{row['threshold']:.2f}",
+                    _fmt(row["acc"]),
+                    _fmt(row["auc"]),
+                    _fmt(row["ap"]),
+                    row["n"],
+                ]
             )
     print(f"结果已写入：{out}")
 
     print("")
+    print(f"本次指标对应阈值 = {threshold:.2f}（来源：{threshold_source}）")
     print("| " + " | ".join(HEADER) + " |")
     print("|" + "|".join(["---"] * len(HEADER)) + "|")
     for row in rows:
         print(
-            f"| {row['name']} | {_fmt(row['acc'])} | {_fmt(row['auc'])} | "
-            f"{_fmt(row['ap'])} | {row['n']} |"
+            f"| {row['name']} | {row['threshold']:.2f} | {_fmt(row['acc'])} | "
+            f"{_fmt(row['auc'])} | {_fmt(row['ap'])} | {row['n']} |"
         )
 
 

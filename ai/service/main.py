@@ -1,7 +1,9 @@
 """鉴真推理服务：严格执行 docs/api.md 中的字段契约。
 
-未找到 ai/models/detector.joblib 时进入 mock 模式：结构完整、可联调，其中频谱与
-残差仍由上传图真实计算，只有判决数值是占位值。
+启动默认要求模型可用（`JIANZHEN_REQUIRE_MODEL` 不为 0）：模型缺失或加载失败会直接
+退出，避免"检测真伪"的系统自己返回假判决。只有显式设置 `JIANZHEN_MOCK=1` 才进入
+mock 演示模式——此时结构完整、可联调，频谱与残差仍由上传图真实计算，只有判决数值是
+占位值，且响应里的 `mode` 为 `mock`，前端会强制打上 MOCK 水印。
 """
 
 import os
@@ -27,16 +29,20 @@ from src.explain import (
 from src.features import extract, load_backbone
 from src.freq_branch import spectrum_feature
 from src.fusion import FusionDetector
+from src.settings import require as cfg
 
-MODEL_NAME = "resnet50"
+# 业务参数只来自 ai/configs/base.yaml（见 src/settings.py）：这里不留兜底默认值，
+# 否则又会出现"改了 yaml 不生效、实际跑的是代码里的常量"。
+MODEL_NAME = cfg("model.name")
 VERSION = "0.1.0"
-THRESHOLD = 0.5
 # 空域特征也必须先统一到训练尺度：不同原生分辨率下，主干前的重采样细节差异
 # 会让同一张照片的分数漂移（实测手机原图与缩到 512 后可达 0.99 与 0.02）。
-INFER_SIDE = 512
-CONFIDENCE_FLOOR = 0.6
-MAX_BYTES = 10 * 1024 * 1024
-ALLOWED_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp"}
+INFER_SIDE = int(cfg("infer.side"))
+# 兜底阈值：模型包携带 threshold 时以模型包为准（由 src/calibrate.py 校准写入）。
+THRESHOLD = float(cfg("infer.threshold"))
+CONFIDENCE_FLOOR = float(cfg("infer.confidence_floor"))
+MAX_BYTES = int(cfg("infer.max_bytes"))
+ALLOWED_SUFFIXES = {str(s).lower() for s in cfg("infer.allowed_suffixes")}
 
 AI_DIR = Path(__file__).resolve().parents[1]
 DETECTOR_CANDIDATES = [
@@ -80,12 +86,44 @@ def _unpack_bundle(bundle):
     raise ValueError("detector.joblib 格式不符合约定")
 
 
+def _mock_allowed() -> bool:
+    """是否显式声明"我知道没有模型，只要演示"。"""
+    return os.environ.get("JIANZHEN_MOCK", "").strip() == "1"
+
+
+def _model_required() -> bool:
+    """默认要求模型可用；JIANZHEN_REQUIRE_MODEL=0 退回旧的自动 mock 行为（仅本地调试）。"""
+    return os.environ.get("JIANZHEN_REQUIRE_MODEL", "1").strip() != "0"
+
+
+def _fail_or_mock(reason: str) -> None:
+    """模型不可用时：默认启动失败，只有显式声明才进 mock。
+
+    静默降级是这里最危险的行为——模型损坏时服务照常启动，/infer 返回
+    verdict: "fake"、confidence: 0.88 的假数据，调用方不检查 mode 就会当真。
+    """
+    if _mock_allowed():
+        print(f"[警告] {reason}；已显式设置 JIANZHEN_MOCK=1，进入 mock 演示模式（判决结果不可信）")
+        return
+    if not _model_required():
+        print(
+            f"[警告] {reason}；JIANZHEN_REQUIRE_MODEL=0，进入 mock 演示模式（判决结果不可信）"
+        )
+        return
+    raise SystemExit(
+        f"[错误] {reason}\n"
+        "        推理服务拒绝以 mock 模式启动：mock 会返回看似正常的假判决。\n"
+        "        请放置可用的模型包（ai/models/detector.joblib），\n"
+        "        或显式设置 JIANZHEN_MOCK=1 以演示模式运行。"
+    )
+
+
 def _load_detector():
-    """启动时尝试加载模型；缺失或损坏时保持 mock 模式。"""
+    """启动时加载模型；不可用时按 _fail_or_mock 的规则处理。"""
     detector_path = next((p for p in DETECTOR_CANDIDATES if p.is_file()), None)
     if detector_path is None:
         wanted = " 或 ".join(str(p) for p in DETECTOR_CANDIDATES)
-        print(f"[提示] 未找到 {wanted}，进入 mock 模式")
+        _fail_or_mock(f"未找到模型文件（{wanted}）")
         return
     try:
         import joblib
@@ -93,12 +131,12 @@ def _load_detector():
         fusion, tracer, threshold = _unpack_bundle(joblib.load(detector_path))
         if fusion is None:
             raise ValueError("缺少融合判决器")
-        _state.update(
-            mode="real", fusion=fusion, tracer=tracer, threshold=threshold
-        )
-        print(f"[提示] 已加载模型：{detector_path}，阈值={threshold}")
     except Exception as exc:
-        print(f"[警告] 模型加载失败，回退 mock 模式：{exc}")
+        _fail_or_mock(f"模型加载失败：{exc}")
+        return
+
+    _state.update(mode="real", fusion=fusion, tracer=tracer, threshold=threshold)
+    print(f"[提示] 已加载模型：{detector_path}，阈值={threshold}")
 
 
 def _ensure_backbone():
@@ -271,4 +309,4 @@ _load_detector()
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=8001)
+    uvicorn.run(app, host=cfg("service.host"), port=int(cfg("service.port")))

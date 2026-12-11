@@ -43,7 +43,20 @@ python -m uvicorn service.main:app --host 127.0.0.1 --port 8001
 
 浏览器打开 `http://127.0.0.1:8001/docs` 可看到接口文档。
 
-未放置训练好的模型时，服务会进入 **mock 模式**：返回固定结构的假结果，前端可以立即联调。
+**服务默认要求模型可用**：`ai/models/detector.joblib` 缺失或加载失败会直接启动失败
+（退出码非 0），不会静默返回假判决。确实只想联调界面时，显式声明演示模式：
+
+```bash
+set JIANZHEN_MOCK=1
+python -m uvicorn service.main:app --host 127.0.0.1 --port 8001
+```
+
+此时响应里 `mode` 为 `mock`，页面会强制显示 MOCK 横幅与水印。
+`JIANZHEN_REQUIRE_MODEL=0` 可退回“缺模型自动 mock”的旧行为，仅用于本地调试。
+
+运行参数（模型名、推理长边、兜底阈值、置信度下限、大小上限、监听地址）统一写在
+`ai/configs/base.yaml`，由 `ai/src/settings.py` 读取；代码里不再保留业务常量，
+配置缺字段会直接启动失败（见 `ai/tests/test_settings.py`）。
 
 ### 2. Web 服务（JDK 17 + Maven）
 
@@ -108,7 +121,10 @@ python -m src.freq_features --align out/feat_resnet50.npz --out out/freq_resnet5
 # 训练融合判决器（直接产出服务端约定的模型文件）
 python -m src.fusion --spatial out/feat_resnet50.npz --freq out/freq_resnet50.npz --out models/detector.joblib
 
-# 留一生成器泛化实验（核心）
+# 校准判决阈值，并把推荐阈值写进模型包（线上判决与 eval_loo 都读这个值）
+python -m src.calibrate --spatial out/feat_resnet50.npz --freq out/freq_resnet50.npz --detector models/detector.joblib
+
+# 留一生成器泛化实验（核心）；阈值默认取模型包里的线上值，也可用 --threshold 显式指定
 python -m src.eval_loo --root data/raw --model resnet50 --out out/loo.csv
 
 # 导出 ONNX 并量化

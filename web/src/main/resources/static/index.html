@@ -221,6 +221,38 @@
     padding: 3px 10px;
   }
 
+  /* MOCK 演示模式：判决是占位假数据，必须一眼可见，不能只靠一个小标签 */
+  .mock-banner {
+    margin: 0 0 16px;
+    padding: 10px 14px;
+    border: 1px solid #f0b357;
+    border-radius: var(--radius);
+    background: #fff4e5;
+    color: #8a4b00;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.6;
+  }
+
+  .card.is-mock { position: relative; overflow: hidden; }
+
+  .card.is-mock::after {
+    content: "MOCK 演示数据";
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 42px;
+    font-weight: 700;
+    letter-spacing: 4px;
+    color: rgba(138, 75, 0, 0.09);
+    transform: rotate(-16deg);
+    pointer-events: none;
+  }
+
+  .batch-row.is-mock { background: #fff9f0; }
+
   .elapsed { font-size: 12.5px; color: var(--ink-soft); }
 
   .confidence-block { margin-top: 18px; }
@@ -392,6 +424,10 @@
   <section class="card" id="resultCard" hidden>
     <h2 class="card-title">检测结果</h2>
 
+    <div class="mock-banner" id="mockBanner" hidden>
+      MOCK 演示模式：推理服务未加载模型，以下判决为占位假数据，不可作为检测结论。
+    </div>
+
     <div class="verdict-row">
       <span class="badge" id="verdictBadge">—</span>
       <span class="tag" id="modeTag" hidden></span>
@@ -445,6 +481,9 @@
 
   <section class="card" id="batchCard" hidden>
     <h2 class="card-title">批量检测结果</h2>
+    <div class="mock-banner" id="batchMockBanner" hidden>
+      MOCK 演示模式：推理服务未加载模型，以下判决为占位假数据，不可作为检测结论。
+    </div>
     <p class="batch-summary" id="batchSummary"></p>
     <div class="batch-list" id="batchList"></div>
   </section>
@@ -483,6 +522,8 @@
     actionHint: document.getElementById('actionHint'),
     errorBox: document.getElementById('errorBox'),
     resultCard: document.getElementById('resultCard'),
+    mockBanner: document.getElementById('mockBanner'),
+    batchMockBanner: document.getElementById('batchMockBanner'),
     verdictBadge: document.getElementById('verdictBadge'),
     modeTag: document.getElementById('modeTag'),
     elapsed: document.getElementById('elapsed'),
@@ -582,6 +623,8 @@
     els.batchCard.hidden = true;
     els.batchSummary.textContent = '';
     els.batchList.textContent = '';
+    els.batchMockBanner.hidden = true;
+    els.batchCard.classList.remove('is-mock');
   }
 
   function setFiles(fileList) {
@@ -681,6 +724,8 @@
     els.verdictBadge.textContent = '—';
     els.modeTag.hidden = true;
     els.modeTag.textContent = '';
+    els.mockBanner.hidden = true;
+    els.resultCard.classList.remove('is-mock');
     els.elapsed.textContent = '';
     els.confidenceValue.textContent = '—';
     els.scoreNote.textContent = 'AI 生成概率 —';
@@ -761,6 +806,11 @@
       els.modeTag.hidden = true;
       els.modeTag.textContent = '';
     }
+
+    // mock 的判决是假数据：横幅 + 水印强制可见，不依赖调用方主动看 mode 字段
+    var isMock = !!(data && data.mode === 'mock');
+    els.mockBanner.hidden = !isMock;
+    els.resultCard.classList.toggle('is-mock', isMock);
 
     if (data && typeof data.elapsed_ms === 'number' && isFinite(data.elapsed_ms)) {
       els.elapsed.textContent = '推理耗时 ' + Math.round(data.elapsed_ms) + ' ms';
@@ -920,6 +970,12 @@
         results.length + ' 张完成｜成功 ' + okCount + ' / 失败 ' + failCount +
         '｜总耗时 ' + (totalMs / 1000).toFixed(1) + ' s｜单张推理 ' + range;
 
+      var anyMock = results.some(function (r) {
+        return r.ok && r.data && r.data.mode === 'mock';
+      });
+      els.batchMockBanner.hidden = !anyMock;
+      els.batchCard.classList.toggle('is-mock', anyMock);
+
       results.forEach(function (r) {
         els.batchList.appendChild(batchRow(r));
       });
@@ -970,6 +1026,14 @@
     row.appendChild(badge);
     row.appendChild(conf);
     row.appendChild(ms);
+
+    if (result.ok && result.data && result.data.mode === 'mock') {
+      row.classList.add('is-mock');
+      var mockTag = document.createElement('span');
+      mockTag.className = 'tag';
+      mockTag.textContent = 'MOCK';
+      row.appendChild(mockTag);
+    }
     return row;
   }
 

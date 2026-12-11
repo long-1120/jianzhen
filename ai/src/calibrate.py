@@ -50,6 +50,11 @@ def main():
     parser.add_argument("--max-fpr", type=float, default=0.01, help="允许的真实图误报率上限")
     parser.add_argument("--seed", type=int, default=42, help="切分随机种子")
     parser.add_argument("--out", default="out/calibration.csv", help="扫描结果 CSV")
+    parser.add_argument(
+        "--detector",
+        default="",
+        help="把推荐阈值写入该模型包（models/detector.joblib）；留空则只打印，不落盘",
+    )
     args = parser.parse_args()
 
     Xs, Xf, y, gens = _load(args.spatial, args.freq)
@@ -90,6 +95,29 @@ def main():
         f"在误报率 ≤ {args.max_fpr:.0%} 的约束下，推荐阈值 = {best['threshold']:.2f}"
         f"（验证集召回 {best['recall_ai']:.4f}，误报 {best['fpr_real']:.4f}）"
     )
+
+    # 阈值必须落盘，否则校准等于没做：服务端与 eval_loo 都从模型包读 threshold，
+    # 读不到就退回 configs/base.yaml 的兜底值——报告的指标和线上行为就对不上了。
+    if args.detector:
+        import joblib
+
+        detector_path = Path(args.detector)
+        if not detector_path.is_file():
+            raise SystemExit(f"--detector 指定的模型包不存在：{detector_path}")
+        bundle = joblib.load(detector_path)
+        if not isinstance(bundle, dict):
+            raise SystemExit(
+                f"{detector_path} 不是字典形式的模型包，无法写入 threshold。"
+                "请用 src/fusion.py 的 save() 重新导出。"
+            )
+        bundle["threshold"] = float(best["threshold"])
+        joblib.dump(bundle, detector_path)
+        print(f"已把阈值 {best['threshold']:.2f} 写入模型包：{detector_path}")
+    else:
+        print(
+            "[提示] 未指定 --detector：推荐阈值没有写入模型包，"
+            "线上判决与 eval_loo 会退回兜底阈值（configs/base.yaml 的 infer.threshold）。"
+        )
 
     p_te = model.score(Xs[idx_te], Xf[idx_te])
     y_te = y[idx_te]

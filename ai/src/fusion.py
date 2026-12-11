@@ -123,6 +123,8 @@ def main():
 
     detector = FusionDetector().fit(Xs_tr, Xf_tr, y_tr)
 
+    # 这里的 0.5 只是训练自检的固定参考线，不是线上阈值：
+    # 线上与 eval_loo 用的是 src/calibrate.py 选出并写入模型包的 threshold。
     for name, (a, b, labels) in {
         "训练集": (Xs_tr, Xf_tr, y_tr),
         "测试集": (Xs_te, Xf_te, y_te),
