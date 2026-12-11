@@ -95,19 +95,38 @@ def _iter_batches(items, batch_size):
         yield items[start : start + batch_size]
 
 
-def _fit_side_pil(im, side):
-    """把长边缩放到 side，保持长宽比；与频域分支保持同一规则。
+def _prep_native_pil(im, side):
+    """把图统一成 side×side，且**尽量不重采样**；与频域分支保持同一规则。
 
-    训练集各生成器原生分辨率从 128 到 1024 不等，若不统一尺度，主干虽会把图
-    缩到 224，但重采样前的细节差异仍会让特征随原图尺寸漂移。统一长边后，
-    训练与推理都从同一尺度出发。
+    为什么不是"把长边缩放到 side"
+    ------------------------------
+    重采样会抹掉高频细节，而"高频噪声还在不在"正是真实照片与生成图最稳定的差别。
+    在 Synthbuster（9 个生成器 + RAISE 真实图，共 1999 张）上实测：
+
+    - 真实图整图缩到 512：测试集 AUC 0.8148，真实图被判成生成图的比例约 99%；
+    - 真实图改用原生分辨率居中裁剪：AUC 0.9965，误报 0%。
+
+    也就是说**缩放本身成了比生成痕迹更强的信号**——模型学到的是"被缩小过的图 =
+    真实"，一旦线上传来一张被手机缩过的大图就整片判错。
+
+    规则：
+
+    - 短边 ≥ side：居中裁剪 side×side，**零重采样**，保留原生像素统计；
+    - 短边 < side：按短边等比放大到 side（唯一会引入插值的情形），再居中裁剪。
+
+    训练与推理必须走同一条规则，否则分数会整体漂移（见 ADR-009）。
     """
     w, h = im.size
-    if max(w, h) == side:
-        return im
-    scale = side / max(w, h)
-    size = (max(1, round(w * scale)), max(1, round(h * scale)))
-    return im.resize(size, Image.LANCZOS if scale > 1 else Image.BOX)
+    if min(w, h) < side:
+        scale = side / min(w, h)
+        im = im.resize(
+            (max(side, round(w * scale)), max(side, round(h * scale))),
+            Image.LANCZOS,
+        )
+        w, h = im.size
+    left = (w - side) // 2
+    top = (h - side) // 2
+    return im.crop((left, top, left + side, top + side))
 
 
 def extract(
@@ -153,7 +172,7 @@ def extract(
                 with Image.open(p) as im:
                     im = im.convert("RGB")
                     if side:
-                        im = _fit_side_pil(im, side)
+                        im = _prep_native_pil(im, side)
                     tensors.append(transform(im))
                 ok_indices.append(idx)
             except Exception as exc:
@@ -210,7 +229,7 @@ def main():
         "--side",
         type=int,
         default=0,
-        help="先把图片长边缩放到该尺寸再提特征，0 表示不缩放",
+        help="先把图片统一成该边长的正方形（优先裁剪、不重采样）再提特征，0 表示不处理",
     )
     args = parser.parse_args()
 

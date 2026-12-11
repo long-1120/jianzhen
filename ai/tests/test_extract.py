@@ -4,7 +4,7 @@
 --------------
 ``extract`` 支持传入已加载的 ``backbone=(model, transform)``，服务端就是这么用的
 （避免每张图重复加载权重）。这条路径**不下载任何权重**，所以可以在 CI 里真实执行，
-把"读图 → 缩放 → 分批 → 前向 → L2 归一化 → 拼成 X"整条链路的约定锁住。
+把"读图 → 裁剪 → 分批 → 前向 → L2 归一化 → 拼成 X"整条链路的约定锁住。
 
 真正加载预训练主干的那条路径（``load_backbone``）不在这里测：它要联网下权重，
 CI 里既慢又不稳定；它由"模型包口径守卫 + 端到端手工验证"覆盖，属于已知放行项
@@ -116,11 +116,35 @@ def test_extract_applies_side_before_transform(tmp_path):
         seen.append(im.size)
         return _transform(im)
 
-    path = _img(tmp_path / "big.png", 4, size=(1000, 400))
+    path = _img(tmp_path / "big.png", 4, size=(1000, 800))
 
     features.extract([path], backbone=(_FakeModel(), transform), side=512)
 
-    assert max(seen[0]) == 512
+    assert seen[0] == (512, 512)
+
+
+def test_pil_and_cv2_prep_pick_the_same_window(tmp_path):
+    """空域（PIL）与频域（cv2）是两份实现，裁剪窗口必须一致。
+
+    两路看同一块图是融合判决成立的前提；窗口错开几像素，频域就会去解释空域
+    根本没看过的区域。
+    """
+    cv2 = pytest.importorskip("cv2", reason="频域分支依赖 opencv")
+    from src import freq_branch
+
+    img = np.zeros((800, 1000, 3), dtype=np.uint8)
+    img[300, 500] = 255
+    path = tmp_path / "mark.png"
+    assert cv2.imwrite(str(path), img)
+
+    gray = freq_branch._prep_native(cv2.imread(str(path), cv2.IMREAD_GRAYSCALE))
+    with Image.open(path) as im:
+        out = features._prep_native_pil(im.convert("RGB"), 512)
+
+    assert gray.shape == (512, 512)
+    assert out.size == (512, 512)
+    assert gray[156, 256] == pytest.approx(255.0)  # (300-144, 500-244)
+    assert out.getpixel((256, 156)) == (255, 255, 255)
 
 
 def test_extract_without_side_passes_original_size(tmp_path):

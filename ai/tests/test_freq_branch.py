@@ -66,15 +66,35 @@ def test_highpass_residual_keeps_shape_and_range():
     assert float(residual.max()) <= 1.0
 
 
-def test_to_gray_normalizes_long_side_to_train_side(tmp_path):
-    """训练与推理必须落在同一尺度：长边统一到 512。"""
+def test_to_gray_crops_to_square_train_side(tmp_path):
+    """训练与推理必须落在同一尺度：统一成 512×512（裁剪，不重采样）。"""
     path = _write_img(tmp_path / "wide.png", 300, 1000, seed=3)
 
     gray = freq_branch.to_gray(path)
 
-    assert max(gray.shape) == freq_branch.TRAIN_SIDE
-    # 长宽比保持（允许取整误差）
-    assert abs(gray.shape[1] / gray.shape[0] - 1000 / 300) < 0.02
+    assert gray.shape == (freq_branch.TRAIN_SIDE, freq_branch.TRAIN_SIDE)
+
+
+def test_to_gray_keeps_native_pixels_when_cropping(tmp_path):
+    """裁剪不许重采样：原图里的标记像素必须原样落在结果里。"""
+    img = np.zeros((800, 1000, 3), dtype=np.uint8)
+    img[300, 500] = 200
+    path = tmp_path / "mark.png"
+    assert cv2.imwrite(str(path), img)
+
+    gray = freq_branch.to_gray(path)
+
+    # 居中裁剪窗口左上角 = ((800-512)//2, (1000-512)//2) = (144, 244)
+    assert gray[300 - 144, 500 - 244] == pytest.approx(200.0)
+
+
+def test_to_gray_enlarges_when_shorter_side_is_small(tmp_path):
+    """短边不足 512 时放大（唯一会引入插值的情形），结果仍是 512×512。"""
+    path = _write_img(tmp_path / "tiny.png", 256, 256, seed=6)
+
+    gray = freq_branch.to_gray(path)
+
+    assert gray.shape == (freq_branch.TRAIN_SIDE, freq_branch.TRAIN_SIDE)
 
 
 def test_spectrum_feature_dimension_is_fixed_regardless_of_input_size(tmp_path):

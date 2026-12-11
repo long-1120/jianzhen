@@ -10,22 +10,29 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-# 训练集各生成器的原生分辨率从 128 到 1024 不等，若直接对原图做 FFT，
-# 频谱形状会随分辨率变化，模型会退化成「按图片尺寸分真假」。统一长边后
-# 再变换，保证训练与推理处于同一尺度。
+# 训练集各生成器的原生分辨率从 256 到 4288 不等，若直接对原图做 FFT，频谱形状会随
+# 分辨率变化，模型会退化成「按图片尺寸分真假」。统一成 512×512 后再变换，保证训练与
+# 推理处于同一尺度。
+#
+# 统一的方式是**裁剪而不是缩放**：重采样会抹掉真实照片的高频噪声，实测把真实图整图
+# 缩到 512 后误报率约 99%（详见 src/features.py::_prep_native_pil 与 ADR-009）。
 TRAIN_SIDE = 512
 
 
-def _fit_side(gray, side=TRAIN_SIDE):
-    """把灰度图长边缩放到 side，保持长宽比。"""
+def _prep_native(gray, side=TRAIN_SIDE):
+    """把灰度图统一成 side×side，优先裁剪、不重采样；规则同 features._prep_native_pil。"""
     h, w = gray.shape[:2]
-    if max(h, w) == side:
-        return gray
-    scale = side / max(h, w)
-    interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
-    return cv2.resize(
-        gray, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=interp
-    )
+    if min(h, w) < side:
+        scale = side / min(h, w)
+        gray = cv2.resize(
+            gray,
+            (max(side, round(w * scale)), max(side, round(h * scale))),
+            interpolation=cv2.INTER_CUBIC,
+        )
+        h, w = gray.shape[:2]
+    top = (h - side) // 2
+    left = (w - side) // 2
+    return gray[top : top + side, left : left + side]
 
 
 def _normalize(arr):
@@ -43,7 +50,7 @@ def to_gray(path, size=None):
     gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
     if gray is None:
         raise FileNotFoundError(f"无法读取图片：{path}")
-    gray = _fit_side(gray)
+    gray = _prep_native(gray)
     if size is not None:
         gray = cv2.resize(gray, (size, size), interpolation=cv2.INTER_AREA)
     return gray.astype(np.float32)
