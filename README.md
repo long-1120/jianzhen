@@ -23,10 +23,11 @@ ai  (Python FastAPI)       ← 推理、判决、溯源、可视化
 
 ```
 jianzhen/
-├─ docs/          项目背景、数据来源、AI 工具声明、接口契约、分工
+├─ AGENTS.md      协作规则（每条带"为什么"与"怎么验证"）
+├─ docs/          项目背景、数据来源、AI 工具声明、接口契约、ADR、放行清单
 ├─ ai/            Python 推理与实验代码
 ├─ web/           Spring Boot 前端与业务层
-└─ scripts/       数据下载、一键启动
+└─ scripts/       数据下载、一键启动、质量门（ci.py）
 ```
 
 ## 快速开始
@@ -151,6 +152,16 @@ python -m src.export_onnx --model resnet50 --out models/backbone.onnx
 
 ## 测试
 
+一条命令跑完全部检查（本地与 CI 用同一个脚本）：
+
+```bash
+python scripts/ci.py            # 架构测试 → 单元测试 →（装了 coverage 就）覆盖率
+python scripts/ci.py --full     # 完整环境：额外要求"零 skip"与 coverage
+python scripts/ci.py --java     # 额外跑 web 端的 mvn test
+```
+
+分环境安装依赖：
+
 ```bash
 cd ai
 
@@ -158,18 +169,25 @@ cd ai
 pip install -r requirements-test-light.txt -r requirements-dev.txt
 python -m pytest tests -q -rs
 
-# 完整环境（含 torch）：全量用例，含 /infer 契约测试
+# 完整环境（含 torch）：全量用例，含 /infer 契约测试与推理主链路
 pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest tests -q -rs
 ```
 
-共 77 个用例，覆盖：配置生效与 fail fast、数据集扫描/去重/划分、频域分支的形状与维度固定、
+Python 侧共 148 个用例，覆盖：配置生效与 fail fast、数据集扫描/去重/划分、频域分支的形状与维度固定、
 融合判决器的单调性与存取一致、溯源器 Top-3 与拒识、**模型包的唯一格式与旧格式拒绝**、
-`/infer` 字段契约、mock 的 fail-fast、启动期行为（import 无副作用、未启动 503）与错误边界（500 不外泄、CORS 白名单）。
+**推理主链路（`features.extract` 的批处理/顺序/失败跳过/缓存读写、`eval_loo` 读缓存出带阈值的 CSV）**、
+`/infer` 字段契约、mock 的 fail-fast、启动期行为（import 无副作用、未启动 503）与错误边界（500 不外泄、CORS 白名单）、
+**架构约束（分层方向、import 无副作用、路径 hack、模块 docstring）与放行清单校验**。
 
-CI 有两个 job：`unit` 用轻量环境做快速反馈；`full` 装完整依赖跑全量，并额外检查
+Java 侧 13 个用例（`mvn -B test`）：`InferClient` 的字段名/文件名/健康检查降级，
+`DetectController` 的透传与三种错误区分（未传文件 / 推理服务不可用 / 推理服务报错）。
+
+CI 有三个 job：`unit` 用轻量环境做快速反馈；`full` 装完整依赖跑全量，并额外检查
 **不允许出现 skip**（`scripts/check_no_skip.py`）——依赖缺失时 pytest 会静默跳过，
-“没跑”不能算“通过”。
+"没跑"不能算"通过"；`web` 跑 Java 单元测试。
+
+协作规则见 [AGENTS.md](AGENTS.md)，已知但暂不修的问题见 `docs/debt_allowlist.py`（含复审条件）。
 
 ## 打包与离线准备
 
