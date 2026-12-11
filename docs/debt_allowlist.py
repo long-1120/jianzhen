@@ -97,6 +97,16 @@ ALLOWLIST: tuple[Debt, ...] = (
         review_when="Java 侧开始读取或改写响应字段（例如自己算 verdict）时，必须补字段级契约测试。",
     ),
     Debt(
+        id="frontend-single-html-untested",
+        path="web/src/main/resources/static/index.html",
+        anchor="<title>鉴真 · AI 生成图像检测</title>",
+        problem="前端是 1105 行的单个静态 HTML，没有模板引擎、没有构建、也没有任何测试。",
+        reason="赛题交付要求是普通笔记本断网可跑，引入前端构建链会增加离线交付成本；"
+        "交互逻辑（MOCK 水印、批量汇总）目前靠人工点验。",
+        basis="docs/overview.md、README 架构图",
+        review_when="页面逻辑继续增长（超过 2000 行或出现多页面）时，拆出可测试的 JS 模块并加前端测试。",
+    ),
+    Debt(
         id="eval-loo-runs-on-synthetic-features",
         path="ai/tests/test_eval_loo.py",
         anchor="def test_main_writes_csv_with_threshold_column",
