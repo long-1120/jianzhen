@@ -51,15 +51,6 @@ ALLOWLIST: tuple[Debt, ...] = (
         review_when="权重加载改为显式离线参数（timm 的 pretrained_cfg_overlay / torch.hub 离线目录）后删除这段。",
     ),
     Debt(
-        id="only-two-generators-in-data",
-        path="README.md",
-        anchor="Stable Diffusion 1.5（待补）",
-        problem="数据侧目前只有 real 与 sd14 两类，留一生成器实验只有一个 fold，说服力有限。",
-        reason="GenImage 尚未下载到位；先用 CIFAKE 完成工程验证。",
-        basis="docs/data.md、docs/limits.md",
-        review_when="GenImage 到位、生成器目录达到 4 个以上时重跑留一实验并更新报告。",
-    ),
-    Debt(
         id="backbone-loading-untested",
         path="ai/src/features.py",
         anchor="def load_backbone(",
@@ -114,5 +105,38 @@ ALLOWLIST: tuple[Debt, ...] = (
         reason="数据集与权重不入库，CI 无法复现真实数据上的指标。",
         basis="docs/data.md",
         review_when="有一个可入库的小型 fixture（每类 20 张左右）后，把端到端用例改成跑真实图片。",
+    ),
+    Debt(
+        id="center-crop-ignores-borders",
+        path="ai/src/features.py",
+        anchor="居中裁剪 side×side",
+        problem="预处理只取图像中心 512×512，边缘区域的篡改看不到。",
+        reason="多块裁剪 + 投票能把覆盖率补回来，但推理成本 ×N，聚合口径（平均/最大/任一）"
+        "又是一个要重新校准的阈值；当前先保证单块口径正确。",
+        basis="docs/adr/ADR-009-预处理改为原生分辨率裁剪.md",
+        review_when="出现边缘篡改漏检的真实案例时，实现多块裁剪并重新校准阈值。",
+    ),
+    Debt(
+        id="resampled-real-photo-misclassified",
+        path="docs/adr/ADR-009-预处理改为原生分辨率裁剪.md",
+        anchor="被缩放过的真实图",
+        problem="模型靠「高频噪声是否还在」判真假，因此已经被缩小过的真实照片会被判成生成图"
+        "（实测 1024→512 的真实图 score=1.0、判假）。社交软件与手机分享都会缩图。",
+        reason="改成缩放预处理会让所有大图都失真（误报率 ~99%），权衡后选了原生裁剪；"
+        "缩放鲁棒性要靠训练增广解决，不是预处理能兼顾的。",
+        basis="docs/adr/ADR-009-预处理改为原生分辨率裁剪.md、docs/data.md 第七节",
+        review_when="补一批「真实图缩放 / JPEG 重压缩」增广样本并入训练后，重测误报率；"
+        "若仍高，再考虑训练时同时喂原生与缩放两套样本。",
+    ),
+    Debt(
+        id="tracer-does-not-reject-unknown-generators",
+        path="ai/src/trace.py",
+        anchor="最高概率低于 0.4 时返回空列表",
+        problem="溯源器对训练时没见过的生成器几乎不拒识：留一实验里被留出的生成器"
+        "Top1 命中 0，拒识率只有 0%~6%，会被自信地归到某个已知生成器。",
+        reason="0.4 这个拒识阈值是按已知类内分布定的，没有用留一实验校准过；"
+        "要修需要把拒识阈值也纳入 calibrate 的口径。",
+        basis="docs/data.md 第七节、ai/src/trace.py 的 --loo 输出",
+        review_when="把拒识阈值改为按留一实验校准（或改用 one-vs-rest 的置信度）后重测。",
     ),
 )

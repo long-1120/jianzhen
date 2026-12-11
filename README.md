@@ -99,6 +99,7 @@ scripts\start_all.bat
 
 | 数据集 | 用途 | 获取方式 |
 | --- | --- | --- |
+| Synthbuster | **当前训练数据**：9 个生成器各 200 张 + 真实图 199 张 | Hugging Face 镜像，`python tools/fetch_synthbuster.py` |
 | CIFAKE | 工程验证与消融实验（已本地就位） | Kaggle 公开下载，真实图与 Stable Diffusion 1.4 生成图各 6 万张 |
 | GenImage | 训练与评测主数据（待网络恢复后下载） | 官方项目页公开下载，含 SD、SDXL、ADM、BigGAN 等多种生成器 |
 | AIGC 检测赛题公开数据 | 泛化补充（可选） | 赛事平台公开下载 |
@@ -112,15 +113,23 @@ scripts\start_all.bat
 数据统一放到 `ai/data/raw/<目录名>/`，目录名即生成器名，真实图目录命名为 `real`：
 
 ```
-ai/data/raw/
-├─ real/        真实照片（当前为 CIFAKE 训练划分的 REAL，1 万张）
-├─ sd14/        Stable Diffusion 1.4（当前为 CIFAKE 训练划分的 FAKE，1 万张）
-├─ sd15/        Stable Diffusion 1.5（待补）
-├─ sdxl/        Stable Diffusion XL（待补）
-└─ midjourney/  Midjourney（待补）
+ai/data/raw_synthbuster/     ← 当前训练用的根目录
+├─ real/                     RAISE 真实照片 199 张
+├─ dalle2/  dalle3/  firefly/  glide/  midjourney-v5/
+└─ stable-diffusion-1-3/  stable-diffusion-1-4/  stable-diffusion-2/  stable-diffusion-xl/
+                             （每个生成器 200 张）
+
+ai/data/raw/                  ← 早期用 CIFAKE 跑通链路时留下的目录
+├─ real/  sd14/
 ```
 
-下载说明见 `scripts/download_data.ps1`。**数据与模型权重不入库**。
+溯源器是多分类器，**至少要两类生成器**才能训练，所以当前用 Synthbuster（9 类）。
+复现：`python tools/fetch_synthbuster.py --out data/raw_synthbuster --per-generator 200 --real 200`
+（按文件名排序取前 N 张，可断点续传；镜像地址用 `--endpoint` 覆盖）。
+
+**数据与模型权重不入库**。预处理规则（原生分辨率居中裁剪，不缩放）见
+[ADR-009](docs/adr/ADR-009-预处理改为原生分辨率裁剪.md)——缩放会把真实照片的高频噪声抹平，
+实测误报率从 0% 升到 99%。
 
 ## 常用命令
 
@@ -131,25 +140,28 @@ cd ai
 python -m src.freq_branch --img data/raw/real/001.jpg --out out/
 
 # 提取特征并缓存（Hugging Face 不可达时加 --backend torchvision）
-python -m src.features --root data/raw --model resnet50 --out out/feat_resnet50
+# --side 是裁剪边长：短边够大就居中裁剪、不重采样，短边不够才放大
+python -m src.features --root data/raw_synthbuster --model resnet50 --side 512 --out out/sb/feat
 
 # 训练线性探针并评测
 python -m src.probe --feat out/feat_resnet50.npz --out models/probe.joblib
 
 # 批量提取频域特征（按空域缓存对齐，保证两路逐行一致）
-python -m src.freq_features --align out/feat_resnet50.npz --out out/freq_resnet50.npz
+python -m src.freq_features --align out/sb/feat.npz --out out/sb/freq.npz
 
 # 训练融合判决器（产出服务端约定的模型包 ModelBundle）
-python -m src.fusion --spatial out/feat_resnet50.npz --freq out/freq_resnet50.npz --out models/detector.joblib
+python -m src.fusion --spatial out/sb/feat.npz --freq out/sb/freq.npz --out models/detector.joblib
 
 # 训练溯源器并注入模型包（可选；不注入时响应的 trace_available 为 false）
-python -m src.trace --spatial out/feat_resnet50.npz --out models/tracer.joblib --detector models/detector.joblib
+# --feature both：实测双路 Top1 0.74 / Top3 0.97，仅空域只有 0.46 / 0.77
+python -m src.trace --spatial out/sb/feat.npz --freq out/sb/freq.npz --feature both \
+    --out models/tracer.joblib --detector models/detector.joblib --loo
 
 # 校准判决阈值，并把推荐阈值写进模型包（线上判决与 eval_loo 都读这个值）
-python -m src.calibrate --spatial out/feat_resnet50.npz --freq out/freq_resnet50.npz --detector models/detector.joblib
+python -m src.calibrate --spatial out/sb/feat.npz --freq out/sb/freq.npz --detector models/detector.joblib
 
 # 留一生成器泛化实验（核心）；阈值默认取模型包里的线上值，也可用 --threshold 显式指定
-python -m src.eval_loo --root data/raw --model resnet50 --out out/loo.csv
+python -m src.eval_loo --root data/raw_synthbuster --model resnet50 --out out/loo.csv
 
 # 导出 ONNX 并量化
 python -m src.export_onnx --model resnet50 --out models/backbone.onnx
@@ -179,11 +191,12 @@ pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest tests -q -rs
 ```
 
-Python 侧共 151 个用例，覆盖：配置生效与 fail fast、数据集扫描/去重/划分、频域分支的形状与维度固定、
+Python 侧共 156 个用例，覆盖：配置生效与 fail fast、数据集扫描/去重/划分、频域分支的形状与维度固定、
 融合判决器的单调性与存取一致、溯源器 Top-3 与拒识、**模型包的唯一格式与旧格式拒绝**、
 **推理主链路（`features.extract` 的批处理/顺序/失败跳过/缓存读写、`eval_loo` 读缓存出带阈值的 CSV）**、
 `/infer` 字段契约、mock 的 fail-fast、启动期行为（import 无副作用、未启动 503）与错误边界（500 不外泄、CORS 白名单）、
-**架构约束（分层方向、import 无副作用、路径 hack、模块 docstring）与放行清单校验**。
+**架构约束（分层方向、import 无副作用、路径 hack、模块 docstring）与放行清单校验**、
+**预处理契约（裁剪不重采样、两路裁剪窗口一致）**。
 
 Java 侧 13 个用例（`mvn -B test`）：`InferClient` 的字段名/文件名/健康检查降级，
 `DetectController` 的透传与三种错误区分（未传文件 / 推理服务不可用 / 推理服务报错）。
