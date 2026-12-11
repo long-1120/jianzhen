@@ -112,16 +112,19 @@ def _resolve_threshold(value, detector):
             "请先训练并校准模型，或用 --threshold 显式指定本次评测的阈值。"
         )
 
-    import joblib
+    from .bundle import BundleError, ModelBundle
 
-    bundle = joblib.load(path)
-    if not isinstance(bundle, dict) or "threshold" not in bundle:
+    try:
+        bundle = ModelBundle.load(path)
+    except BundleError as exc:
+        raise SystemExit(f"模型包不可用，无法确定线上阈值：{exc}") from None
+    if bundle.threshold is None:
         raise SystemExit(
             f"{path} 未携带 threshold（模型包未经 src/calibrate.py 校准）。\n"
             "请先运行：python -m src.calibrate --detector models/detector.joblib\n"
             "或用 --threshold 显式指定本次评测的阈值。"
         )
-    return float(bundle["threshold"]), f"模型包 {path.name}"
+    return float(bundle.threshold), f"模型包 {path.name}"
 
 
 def _proba_metrics(y, proba, threshold):

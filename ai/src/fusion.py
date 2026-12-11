@@ -3,7 +3,6 @@
 import argparse
 from pathlib import Path
 
-import joblib
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
@@ -53,29 +52,50 @@ class FusionDetector:
         """生成图概率，数值越大越可能是生成图。"""
         return self.predict_proba(Xs, Xf)
 
-    def save(self, path):
-        """保存为 joblib，内部统一用 dict 装载标准化器与分类器。"""
-        p = Path(path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        bundle = {
-            "type": "fusion_detector",
-            "scaler_spatial": self.scaler_spatial,
-            "scaler_freq": self.scaler_freq,
-            "clf": self.clf,
-        }
-        joblib.dump(bundle, p)
-        print(f"融合模型已保存：{p}")
+    def spatial_weights(self):
+        """把空域分支的线性权重换算回原始特征尺度，供热力图使用。
+
+        融合模型先对特征做标准化再做逻辑回归，贡献为 coef·((x-mean)/scale)，
+        因此等价于在原始 2048 维特征上用 coef/scale 的线性权重。
+        取不到时返回 None，热力图会退化成特征 L2 范数（仍能反映激活强度）。
+        """
+        if self.clf is None or self.scaler_spatial is None:
+            return None
+        try:
+            d = self.scaler_spatial.mean_.shape[0]
+            return (self.clf.coef_[0][:d] / self.scaler_spatial.scale_).astype("float32")
+        except Exception:
+            return None
+
+    def save(self, path, *, model_name=None, infer_side=None):
+        """保存为模型包（``src.bundle.ModelBundle``，唯一格式）。
+
+        ``model_name`` / ``infer_side`` 记录"这个判决器是按什么口径训出来的"，
+        服务端启动时会与配置比对，不一致就拒绝启动——口径对不上时分数会漂移，
+        而这种错误不会自己暴露。默认取 ``configs/base.yaml`` 的值。
+        """
+        from .bundle import ModelBundle
+        from .settings import require as cfg
+
+        bundle = ModelBundle(
+            fusion=self,
+            model_name=str(cfg("model.name") if model_name is None else model_name),
+            infer_side=int(cfg("infer.side") if infer_side is None else infer_side),
+        )
+        p = bundle.save(path)
+        print(
+            f"融合模型已保存：{p}"
+            f"（model_name={bundle.model_name}，infer_side={bundle.infer_side}，"
+            "threshold 未写入，需运行 src.calibrate 校准）"
+        )
         return p
 
     @classmethod
     def load(cls, path):
-        """从 joblib 读取模型，返回 FusionDetector 实例。"""
-        bundle = joblib.load(path)
-        obj = cls()
-        obj.scaler_spatial = bundle["scaler_spatial"]
-        obj.scaler_freq = bundle["scaler_freq"]
-        obj.clf = bundle["clf"]
-        return obj
+        """从模型包读取判决器；格式不对直接抛 ``BundleError``。"""
+        from .bundle import ModelBundle
+
+        return ModelBundle.load(path).fusion
 
 
 def main():
@@ -85,6 +105,17 @@ def main():
     parser.add_argument("--out", default="models/detector.joblib", help="模型输出路径")
     parser.add_argument("--test-size", type=float, default=0.3, help="测试集比例")
     parser.add_argument("--seed", type=int, default=42, help="切分随机种子")
+    parser.add_argument(
+        "--model-name",
+        default="",
+        help="写入模型包的主干名；留空取 configs/base.yaml 的 model.name",
+    )
+    parser.add_argument(
+        "--infer-side",
+        type=int,
+        default=0,
+        help="写入模型包的推理长边；0 表示取 configs/base.yaml 的 infer.side",
+    )
     parser.add_argument(
         "--max-samples", type=int, default=0, help="每类最多用多少张训练，0 表示不限"
     )
@@ -136,8 +167,19 @@ def main():
             f"AP={average_precision_score(labels, proba):.4f}"
         )
 
-    detector.save(args.out)
+    detector.save(
+        args.out,
+        model_name=args.model_name or None,
+        infer_side=args.infer_side or None,
+    )
 
 
 if __name__ == "__main__":
+    # 用 python -m src.fusion 运行时本模块的 __name__ 是 __main__，pickle 会把类记成
+    # __main__.FusionDetector，服务端加载模型包时报 AttributeError。模型包里现在直接
+    # 存 FusionDetector 实例（见 src/bundle.py），所以必须把类注册回真实模块名。
+    import sys
+
+    sys.modules.setdefault("src.fusion", sys.modules[__name__])
+    FusionDetector.__module__ = "src.fusion"
     main()

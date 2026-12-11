@@ -58,6 +58,21 @@ python -m uvicorn service.main:app --host 127.0.0.1 --port 8001
 `ai/configs/base.yaml`，由 `ai/src/settings.py` 读取；代码里不再保留业务常量，
 配置缺字段会直接启动失败（见 `ai/tests/test_settings.py`）。
 
+**模型包只有一种格式**（`ai/src/bundle.py` 的 `ModelBundle`）：旧格式或 `schema_version`
+不匹配会直接启动失败并提示怎么重新导出，不再"兼容三种格式"。包内记录了训练时的
+`model_name` / `infer_side`，与配置不一致同样拒绝启动——口径对不上时分数会漂移，
+而且不会自己暴露。重新导出的顺序：
+
+```bash
+python -m src.fusion --spatial <空域.npz> --freq <频域.npz> --out models/detector.joblib
+python -m src.trace --spatial <空域.npz> --detector models/detector.joblib        # 需要溯源器时
+python -m src.calibrate --spatial <空域.npz> --freq <频域.npz> --detector models/detector.joblib
+```
+
+**服务行为的三条约定**：模型在启动期（lifespan）加载，`import service.main` 没有任何副作用；
+启动未完成时接口返回 503；500 只回错误编号，细节写服务端日志。跨域默认关闭，
+确需直连时用 `JIANZHEN_CORS_ORIGINS`（逗号分隔）放行。详见 ADR-006 / ADR-007。
+
 ### 2. Web 服务（JDK 17 + Maven）
 
 ```bash
@@ -118,8 +133,11 @@ python -m src.probe --feat out/feat_resnet50.npz --out models/probe.joblib
 # 批量提取频域特征（按空域缓存对齐，保证两路逐行一致）
 python -m src.freq_features --align out/feat_resnet50.npz --out out/freq_resnet50.npz
 
-# 训练融合判决器（直接产出服务端约定的模型文件）
+# 训练融合判决器（产出服务端约定的模型包 ModelBundle）
 python -m src.fusion --spatial out/feat_resnet50.npz --freq out/freq_resnet50.npz --out models/detector.joblib
+
+# 训练溯源器并注入模型包（可选；不注入时响应的 trace_available 为 false）
+python -m src.trace --spatial out/feat_resnet50.npz --out models/tracer.joblib --detector models/detector.joblib
 
 # 校准判决阈值，并把推荐阈值写进模型包（线上判决与 eval_loo 都读这个值）
 python -m src.calibrate --spatial out/feat_resnet50.npz --freq out/freq_resnet50.npz --detector models/detector.joblib
@@ -145,8 +163,9 @@ pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest tests -q -rs
 ```
 
-共 51 个用例，覆盖：配置生效与 fail fast、数据集扫描/去重/划分、频域分支的形状与维度固定、
-融合判决器的单调性与存取一致、溯源器 Top-3 与拒识、`/infer` 字段契约与 mock 的 fail-fast 行为。
+共 77 个用例，覆盖：配置生效与 fail fast、数据集扫描/去重/划分、频域分支的形状与维度固定、
+融合判决器的单调性与存取一致、溯源器 Top-3 与拒识、**模型包的唯一格式与旧格式拒绝**、
+`/infer` 字段契约、mock 的 fail-fast、启动期行为（import 无副作用、未启动 503）与错误边界（500 不外泄、CORS 白名单）。
 
 CI 有两个 job：`unit` 用轻量环境做快速反馈；`full` 装完整依赖跑全量，并额外检查
 **不允许出现 skip**（`scripts/check_no_skip.py`）——依赖缺失时 pytest 会静默跳过，

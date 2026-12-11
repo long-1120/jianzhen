@@ -10,16 +10,21 @@ import glob
 import os
 import sys
 
-import joblib
 import numpy as np
 from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
 from sklearn.model_selection import train_test_split
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from src.bundle import BundleError, ModelBundle  # noqa: E402
 from src.features import extract, load_backbone  # noqa: E402
 from src.freq_branch import spectrum_feature  # noqa: E402
 from src.fusion import FusionDetector  # noqa: E402
+from src.settings import require as cfg  # noqa: E402
+
+# 与服务、训练脚本共用同一份配置，避免这里再写死一套口径
+MODEL_NAME = str(cfg("model.name"))
+INFER_SIDE = int(cfg("infer.side"))
 
 
 def load_cache(sp_path, fq_path):
@@ -36,8 +41,8 @@ def load_phone(phone_dir):
     paths = sorted(glob.glob(os.path.join(phone_dir, "*.jpg")))
     if not paths:
         raise SystemExit("未找到补充照片，请先运行 tools/fetch_phone.py")
-    backbone = load_backbone("resnet50", "cpu", "torchvision")
-    Xs, ok = extract(paths, backbone=backbone, side=512)
+    backbone = load_backbone(MODEL_NAME, "cpu", "torchvision")
+    Xs, ok = extract(paths, backbone=backbone, side=INFER_SIDE)
     paths = [paths[i] for i in ok]
     Xf = np.vstack([spectrum_feature(p) for p in paths])
     print(f"补充真实照片：{len(paths)} 张")
@@ -82,18 +87,28 @@ def main():
         np.vstack([Xs, Ps]), np.vstack([Xf, Pf]),
         np.concatenate([y, np.zeros(len(Ps), dtype=int)]),
     )
-    bundle = joblib.load(a.model) if os.path.exists(a.model) else {}
-    tracer = bundle.get("tracer")
-    out = {
-        "type": "fusion_detector",
-        "scaler_spatial": full.scaler_spatial,
-        "scaler_freq": full.scaler_freq,
-        "clf": full.clf,
-    }
-    if tracer is not None:
-        out["tracer"] = tracer
-    joblib.dump(out, a.model)
+    bundle = None
+    if os.path.exists(a.model):
+        try:
+            bundle = ModelBundle.load(a.model)
+        except BundleError as exc:
+            raise SystemExit(f"现有模型包不可用，无法保留溯源器：{exc}") from None
+    tracer = bundle.tracer if bundle is not None else None
+
+    out = ModelBundle(
+        fusion=full,
+        tracer=tracer,
+        # 判决器换过了，旧阈值不再有效：清空而不是沿用，强制重新校准
+        threshold=None,
+        model_name=MODEL_NAME,
+        infer_side=INFER_SIDE,
+    )
+    out.save(a.model)
     print(f"模型已重训并覆盖：{a.model}（含溯源器={tracer is not None}）")
+    print(
+        "[提示] 阈值已清空（旧阈值对应的是被替换掉的判决器），"
+        f"请重新运行：python -m src.calibrate --detector {a.model}"
+    )
 
 
 if __name__ == "__main__":

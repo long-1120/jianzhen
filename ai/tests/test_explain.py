@@ -40,7 +40,10 @@ def test_bgr_to_data_url_limits_long_side():
     decoded = _decode(explain.bgr_to_data_url(img, max_side=1024))
 
     assert max(decoded.shape[:2]) == 1024
-    assert abs(decoded.shape[1] / decoded.shape[0] - 2000 / 100) < 0.02
+    # 短边按比例 100×1024/2000 = 51.2 取整，允许 ±1 像素。
+    # 不能断言"宽高比与原图相等"：像素是整数，51 与 51.2 的比值误差会被放大成 0.08，
+    # 这条断言曾经因为过严在 CI 里红过（代码没错，是断言写错了）。
+    assert abs(decoded.shape[0] - 51.2) <= 1
 
 
 def test_bgr_to_data_url_keeps_small_image_untouched():

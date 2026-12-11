@@ -4,23 +4,38 @@
 退出，避免"检测真伪"的系统自己返回假判决。只有显式设置 `JIANZHEN_MOCK=1` 才进入
 mock 演示模式——此时结构完整、可联调，频谱与残差仍由上传图真实计算，只有判决数值是
 占位值，且响应里的 `mode` 为 `mock`，前端会强制打上 MOCK 水印。
+
+三条工程约定（改造 C6/C7/C8）：
+
+1. **模型包只有一种格式**（`src.bundle.ModelBundle`）：读到旧格式或版本不匹配直接报错，
+   不再"兼容三种格式"。模型包记录了导出时的 `model_name` / `infer_side`，
+   与配置对不上就拒绝启动——口径不一致时分数会漂移，而且不会自己暴露。
+2. **import 无副作用**：模型加载放在 FastAPI 的 lifespan 里，运行时状态挂在
+   `app.state.runtime`。`python -c "import service.main"` 不读模型文件、不打印日志，
+   测试可以放心 import。
+3. **错误不外泄**：500 只回错误编号，细节写日志；CORS 走环境变量白名单。
 """
 
+import logging
 import os
 import tempfile
 import time
+import uuid
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
-import uvicorn
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, UploadFile
+import uvicorn
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 # 主干权重已缓存到本地，强制离线加载：避免启动/首次推理联网检查导致长时间阻塞
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
+from src.bundle import BundleError, ModelBundle
 from src.explain import (
     heatmap_data_url,
     residual_data_url,
@@ -28,8 +43,9 @@ from src.explain import (
 )
 from src.features import extract, load_backbone
 from src.freq_branch import spectrum_feature
-from src.fusion import FusionDetector
 from src.settings import require as cfg
+
+logger = logging.getLogger("jianzhen.service")
 
 # 业务参数只来自 ai/configs/base.yaml（见 src/settings.py）：这里不留兜底默认值，
 # 否则又会出现"改了 yaml 不生效、实际跑的是代码里的常量"。
@@ -47,43 +63,33 @@ ALLOWED_SUFFIXES = {str(s).lower() for s in cfg("infer.allowed_suffixes")}
 AI_DIR = Path(__file__).resolve().parents[1]
 DETECTOR_CANDIDATES = [
     AI_DIR / "models" / "detector.joblib",
-    AI_DIR / "models" / "fusion.joblib",
+    AI_DIR / "models" / "fusion.joblib",  # 旧文件名，格式仍必须是 ModelBundle
 ]
 
-app = FastAPI(title="鉴真推理服务")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
-# 运行时状态：mode 为 mock 或 real
-_state = {
-    "mode": "mock",
-    "fusion": None,
-    "tracer": None,
-    "backbone": None,
-    "threshold": THRESHOLD,
-}
+@dataclass
+class Runtime:
+    """一次服务进程的全部运行时状态。
+
+    只挂在 ``app.state.runtime`` 上，不放模块全局：模块全局会让"import 就加载模型"，
+    测试也没法替换状态。
+    """
+
+    mode: str = "mock"
+    fusion: Any = None
+    tracer: Any = None
+    backbone: Any = None
+    threshold: float = THRESHOLD
 
 
-def _unpack_bundle(bundle):
-    """从 joblib 里取出融合判决器、溯源器与阈值，兼容常见的几种保存格式。"""
-    if isinstance(bundle, FusionDetector):
-        return bundle, None, THRESHOLD
-    if isinstance(bundle, dict):
-        threshold = float(bundle.get("threshold", THRESHOLD))
-        if "fusion" in bundle or "detector" in bundle:
-            fusion = bundle.get("fusion") or bundle.get("detector")
-            return fusion, bundle.get("tracer"), threshold
-        if "scaler_spatial" in bundle and "clf" in bundle:
-            fusion = FusionDetector()
-            fusion.scaler_spatial = bundle["scaler_spatial"]
-            fusion.scaler_freq = bundle.get("scaler_freq")
-            fusion.clf = bundle["clf"]
-            return fusion, bundle.get("tracer"), threshold
-    raise ValueError("detector.joblib 格式不符合约定")
+def _cors_origins() -> list[str]:
+    """允许跨域的来源，来自环境变量 ``JIANZHEN_CORS_ORIGINS``（逗号分隔）。
+
+    默认空列表 = 不允许任何跨域。浏览器只访问 Web 端的 ``/api/*``，由 Spring 服务端
+    转发到本服务，本来就不需要 CORS；曾经写的 ``allow_origins=["*"]`` 是多余的攻击面。
+    """
+    raw = os.environ.get("JIANZHEN_CORS_ORIGINS", "")
+    return [item.strip() for item in raw.split(",") if item.strip()]
 
 
 def _mock_allowed() -> bool:
@@ -118,33 +124,89 @@ def _fail_or_mock(reason: str) -> None:
     )
 
 
-def _load_detector():
-    """启动时加载模型；不可用时按 _fail_or_mock 的规则处理。"""
+def _load_detector(runtime: Runtime) -> None:
+    """启动时加载模型包；不可用时按 _fail_or_mock 的规则处理。"""
     detector_path = next((p for p in DETECTOR_CANDIDATES if p.is_file()), None)
     if detector_path is None:
         wanted = " 或 ".join(str(p) for p in DETECTOR_CANDIDATES)
         _fail_or_mock(f"未找到模型文件（{wanted}）")
         return
     try:
-        import joblib
-
-        fusion, tracer, threshold = _unpack_bundle(joblib.load(detector_path))
-        if fusion is None:
-            raise ValueError("缺少融合判决器")
-    except Exception as exc:
-        _fail_or_mock(f"模型加载失败：{exc}")
+        bundle = ModelBundle.load(detector_path)
+    except BundleError as exc:
+        _fail_or_mock(f"模型包不可用（{detector_path.name}）：{exc}")
         return
 
-    _state.update(mode="real", fusion=fusion, tracer=tracer, threshold=threshold)
-    print(f"[提示] 已加载模型：{detector_path}，阈值={threshold}")
+    # 口径守卫：模型包记录的训练口径与当前配置不一致时，分数会漂移且无人察觉，
+    # 所以直接拒绝启动，而不是"能跑就行"。
+    if bundle.model_name and bundle.model_name != MODEL_NAME:
+        raise SystemExit(
+            f"[错误] 模型包主干与配置不一致：包内 {bundle.model_name}，"
+            f"配置 {MODEL_NAME}（{cfg('model.name')} 来自 configs/base.yaml）。\n"
+            "        请改回配置或重新训练导出。"
+        )
+    if bundle.infer_side and int(bundle.infer_side) != INFER_SIDE:
+        raise SystemExit(
+            f"[错误] 模型包推理长边与配置不一致：包内 {bundle.infer_side}，配置 {INFER_SIDE}。\n"
+            "        长边不同会让同一张图的分数漂移，必须重新训练或改回配置。"
+        )
+
+    threshold = bundle.threshold
+    if threshold is None:
+        threshold = THRESHOLD
+        print(
+            f"[警告] 模型包未携带 threshold（未经 src/calibrate.py 校准），"
+            f"改用兜底阈值 {threshold}；线上判决与评测口径可能对不上"
+        )
+
+    runtime.mode = "real"
+    runtime.fusion = bundle.fusion
+    runtime.tracer = bundle.tracer
+    runtime.threshold = float(threshold)
+    print(
+        f"[提示] 已加载模型包：{detector_path}，阈值={threshold}，"
+        f"溯源器={'有' if bundle.tracer is not None else '无'}"
+    )
 
 
-def _ensure_backbone():
-    if _state["backbone"] is None:
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """启动期加载模型，关闭期释放状态。import 本模块不会触发这里的任何逻辑。"""
+    runtime = Runtime()
+    _load_detector(runtime)
+    app.state.runtime = runtime
+    try:
+        yield
+    finally:
+        app.state.runtime = None
+
+
+app = FastAPI(title="鉴真推理服务", lifespan=lifespan)
+
+_ORIGINS = _cors_origins()
+if _ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_ORIGINS,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
+
+
+def _runtime(request: Request) -> Runtime:
+    """取运行时状态；服务没走完启动流程就返回 503，而不是假装正常。"""
+    runtime = getattr(request.app.state, "runtime", None)
+    if runtime is None:
+        raise HTTPException(status_code=503, detail="服务尚未完成启动")
+    return runtime
+
+
+def _ensure_backbone(runtime: Runtime):
+    if runtime.backbone is None:
         # 默认 auto：先试 timm，网络不通时自动回退 torchvision；可用环境变量强制指定
         backend = os.environ.get("JIANZHEN_BACKEND", "auto")
-        _state["backbone"] = load_backbone(MODEL_NAME, backend=backend)
-    return _state["backbone"]
+        runtime.backbone = load_backbone(MODEL_NAME, backend=backend)
+    return runtime.backbone
 
 
 def _target_layer(model):
@@ -160,31 +222,12 @@ def _target_layer(model):
     return None
 
 
-def _spatial_weights(fusion):
-    """把融合模型的空域线性权重换算回原始特征尺度，供热力图使用。
-
-    融合模型先对特征做标准化再做逻辑回归，贡献为 coef·((x-mean)/scale)，
-    因此等价于在原始 2048 维特征上用 coef/scale 的线性权重。
-    """
-    clf = getattr(fusion, "clf", None)
-    scaler = getattr(fusion, "scaler_spatial", None)
-    if clf is None or scaler is None:
-        return None
-    try:
-        d = scaler.mean_.shape[0]
-        return (clf.coef_[0][:d] / scaler.scale_).astype("float32")
-    except Exception as exc:
-        print(f"[提示] 无法计算热力图权重：{exc}")
-        return None
-
-
 def _images(path, model=None, transform=None, fusion=None):
     """基于当前这张上传图生成三路可视化。"""
     target = _target_layer(model) if model is not None else None
+    weights = fusion.spatial_weights() if fusion is not None else None
     return {
-        "heatmap": heatmap_data_url(
-            path, model, transform, target, _spatial_weights(fusion)
-        ),
+        "heatmap": heatmap_data_url(path, model, transform, target, weights),
         "spectrum": spectrum_data_url(path),
         "residual": residual_data_url(path),
     }
@@ -207,9 +250,9 @@ def _mock_payload(path, started):
     }
 
 
-def _tracer_input(x_spatial, x_freq):
+def _tracer_input(runtime: Runtime, x_spatial, x_freq):
     """按溯源器训练时的特征维度选择输入：2048 空域 / 16384 频域 / 18432 双路。"""
-    dim = len(_state["tracer"].scaler.mean_)
+    dim = len(runtime.tracer.scaler.mean_)
     if dim == len(x_spatial):
         return x_spatial
     if dim == len(x_freq):
@@ -217,8 +260,8 @@ def _tracer_input(x_spatial, x_freq):
     return np.hstack([x_spatial, x_freq])
 
 
-def _real_payload(path, started):
-    backbone = _ensure_backbone()
+def _real_payload(runtime: Runtime, path, started):
+    backbone = _ensure_backbone(runtime)
     model, transform = backbone
 
     Xs, ok = extract([str(path)], MODEL_NAME, backbone=backbone, side=INFER_SIDE)
@@ -226,8 +269,8 @@ def _real_payload(path, started):
         raise RuntimeError("无法从上传图片提取空域特征")
     freq = spectrum_feature(path).reshape(1, -1)
 
-    score = float(_state["fusion"].score(Xs, freq)[0])
-    is_fake = score >= _state["threshold"]
+    score = float(runtime.fusion.score(Xs, freq)[0])
+    is_fake = score >= runtime.threshold
     # confidence 表示「对该判定的确信程度」，与 score 方向相反；封顶 0.999 避免出现 100%
     confidence = min(score if is_fake else 1.0 - score, 0.999)
 
@@ -237,40 +280,43 @@ def _real_payload(path, started):
         verdict = "fake" if is_fake else "real"
 
     source_top3 = []
-    if verdict == "fake" and _state["tracer"] is not None:
-        source_top3 = _state["tracer"].predict_top3(_tracer_input(Xs[0], freq[0]))
+    if verdict == "fake" and runtime.tracer is not None:
+        source_top3 = runtime.tracer.predict_top3(_tracer_input(runtime, Xs[0], freq[0]))
 
     return {
         "verdict": verdict,
         "confidence": round(confidence, 4),
         "score": round(score, 4),
         "source_top3": source_top3,
-        "trace_available": _state["tracer"] is not None,
+        "trace_available": runtime.tracer is not None,
         "elapsed_ms": int(round((time.perf_counter() - started) * 1000)),
         "mode": "real",
-        "images": _images(path, model, transform, _state["fusion"]),
+        "images": _images(path, model, transform, runtime.fusion),
     }
 
 
-def _infer_path(path):
+def _infer_path(runtime: Runtime, path):
     started = time.perf_counter()
-    if _state["mode"] == "mock" or _state["fusion"] is None:
+    if runtime.mode == "mock" or runtime.fusion is None:
         return _mock_payload(path, started)
-    return _real_payload(path, started)
+    return _real_payload(runtime, path, started)
 
 
 @app.get("/health")
-def health():
+def health(request: Request):
+    runtime = _runtime(request)
     return {
         "status": "ok",
-        "mode": _state["mode"],
+        "mode": runtime.mode,
         "model": MODEL_NAME,
         "version": VERSION,
     }
 
 
 @app.post("/infer")
-async def infer(file: Optional[UploadFile] = File(default=None)):
+async def infer(request: Request, file: Optional[UploadFile] = File(default=None)):
+    runtime = _runtime(request)
+
     if file is None:
         raise HTTPException(status_code=400, detail="缺少文件字段 file")
 
@@ -292,21 +338,25 @@ async def infer(file: Optional[UploadFile] = File(default=None)):
         os.close(fd)
         tmp_path = Path(tmp_name)
         tmp_path.write_bytes(data)
-        return _infer_path(tmp_path)
+        return _infer_path(runtime, tmp_path)
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"推理失败：{exc}")
+        # 细节只进日志：异常文本里常带本地路径、文件名甚至堆栈片段，
+        # 原样回给调用方等于把服务端内部结构送出去。
+        error_id = uuid.uuid4().hex[:8]
+        logger.exception("推理失败（错误编号 %s）：%s", error_id, exc)
+        raise HTTPException(
+            status_code=500, detail=f"推理失败（错误编号 {error_id}，详见服务端日志）"
+        ) from None
     finally:
         if tmp_path is not None:
             try:
                 tmp_path.unlink(missing_ok=True)
             except OSError as exc:
-                print(f"[警告] 临时文件删除失败：{tmp_path}（{exc}）")
-
-
-_load_detector()
+                logger.warning("临时文件删除失败：%s（%s）", tmp_path, exc)
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     uvicorn.run(app, host=cfg("service.host"), port=int(cfg("service.port")))

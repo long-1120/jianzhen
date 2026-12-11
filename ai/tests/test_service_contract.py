@@ -1,10 +1,17 @@
-"""推理服务的契约测试：锁住 docs/api.md 冻结的字段，以及 C3 的 fail-fast 行为。
+"""推理服务的契约测试：锁住 docs/api.md 冻结的字段，以及 C3/C7/C8 的行为。
 
 为什么需要它：前后端靠这份契约并行开发，字段被谁悄悄删掉或改名，页面不会报错，
 只会显示空白——这类问题只有测试能拦住。
 
 依赖 fastapi + httpx + torch（service.main 导入链需要），缺依赖时整份跳过。
 """
+
+import logging
+import os
+import subprocess
+import sys
+import types
+from pathlib import Path
 
 import pytest
 
@@ -13,10 +20,14 @@ pytest.importorskip("httpx", reason="TestClient 依赖 httpx")
 pytest.importorskip("torch", reason="service.main 的导入链依赖 torch")
 pytest.importorskip("cv2", reason="三视图计算依赖 opencv")
 
+from fastapi import HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from service import main as svc  # noqa: E402
+from src.bundle import BundleError  # noqa: E402
+
+AI_DIR = Path(__file__).resolve().parents[1]
 
 REQUIRED_FIELDS = {
     "verdict",
@@ -30,16 +41,20 @@ REQUIRED_FIELDS = {
 }
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def client():
     """无模型时的 TestClient。
+
+    必须用上下文管理器：模型加载在 lifespan 里，不进上下文就不会启动，
+    也就拿不到运行时状态（这正是 C7 想要的——import 不再加载模型）。
 
     仓库不入库模型权重；若本地恰好放了模型包，mode 会变成 real，本文件关于 mock 的
     断言就不成立——此时跳过并说明原因，而不是给一个假的绿。
     """
     if any(path.is_file() for path in svc.DETECTOR_CANDIDATES):
         pytest.skip("本地存在模型包，本用例假设无模型（仓库不入库 ai/models/）")
-    return TestClient(svc.app)
+    with TestClient(svc.app) as test_client:
+        yield test_client
 
 
 @pytest.fixture
@@ -49,6 +64,7 @@ def png_bytes(tmp_path):
     return path.read_bytes()
 
 
+# ── 字段契约 ────────────────────────────────────────────────
 def test_health_reports_mode_and_version(client):
     body = client.get("/health").json()
 
@@ -102,6 +118,7 @@ def test_infer_rejects_missing_file_field(client):
     assert resp.status_code == 400
 
 
+# ── C3 fail fast ────────────────────────────────────────────
 def test_missing_model_fails_fast_by_default(monkeypatch):
     """C3 回归：默认不允许静默进 mock，缺模型必须启动失败。"""
     monkeypatch.delenv("JIANZHEN_MOCK", raising=False)
@@ -118,3 +135,154 @@ def test_mock_is_allowed_only_when_declared(monkeypatch):
     monkeypatch.delenv("JIANZHEN_MOCK", raising=False)
     monkeypatch.setenv("JIANZHEN_REQUIRE_MODEL", "0")
     svc._fail_or_mock("测试：模型缺失")  # 旧行为，仅本地调试
+
+
+# ── C6 模型包单一格式 ───────────────────────────────────────
+def _fake_bundle(**overrides):
+    fields = {
+        "model_name": svc.MODEL_NAME,
+        "infer_side": svc.INFER_SIDE,
+        "threshold": 0.5,
+        "fusion": object(),
+        "tracer": None,
+    }
+    fields.update(overrides)
+    return types.SimpleNamespace(**fields)
+
+
+def _patch_bundle(monkeypatch, tmp_path, bundle=None, error=None):
+    """把服务指向一个占位模型包，并替换 ModelBundle.load 的行为。"""
+    path = tmp_path / "detector.joblib"
+    path.write_bytes(b"placeholder")
+    monkeypatch.setattr(svc, "DETECTOR_CANDIDATES", [path])
+
+    def _load(_path):
+        if error is not None:
+            raise error
+        return bundle
+
+    monkeypatch.setattr(svc.ModelBundle, "load", staticmethod(_load))
+
+
+def test_legacy_bundle_goes_through_fail_or_mock(monkeypatch, tmp_path):
+    """旧格式模型包不能让服务"看起来正常"：按 C3 规则启动失败或显式 mock。"""
+    _patch_bundle(monkeypatch, tmp_path, error=BundleError("旧格式模型包：测试"))
+    monkeypatch.setenv("JIANZHEN_MOCK", "1")
+    runtime = svc.Runtime()
+
+    svc._load_detector(runtime)  # 显式 mock 时不抛异常
+
+    assert runtime.mode == "mock"
+
+
+def test_legacy_bundle_refuses_to_start_by_default(monkeypatch, tmp_path):
+    _patch_bundle(monkeypatch, tmp_path, error=BundleError("旧格式模型包：测试"))
+    monkeypatch.delenv("JIANZHEN_MOCK", raising=False)
+    monkeypatch.setenv("JIANZHEN_REQUIRE_MODEL", "1")
+
+    with pytest.raises(SystemExit):
+        svc._load_detector(svc.Runtime())
+
+
+def test_side_mismatch_refuses_to_start(monkeypatch, tmp_path):
+    """推理长边与配置不一致会让分数漂移，必须拒绝启动而不是"能跑就行"。"""
+    _patch_bundle(monkeypatch, tmp_path, bundle=_fake_bundle(infer_side=svc.INFER_SIDE + 1))
+
+    with pytest.raises(SystemExit, match="长边"):
+        svc._load_detector(svc.Runtime())
+
+
+def test_backbone_mismatch_refuses_to_start(monkeypatch, tmp_path):
+    _patch_bundle(monkeypatch, tmp_path, bundle=_fake_bundle(model_name="resnet18"))
+
+    with pytest.raises(SystemExit, match="主干"):
+        svc._load_detector(svc.Runtime())
+
+
+def test_matching_bundle_enters_real_mode(monkeypatch, tmp_path):
+    _patch_bundle(monkeypatch, tmp_path, bundle=_fake_bundle(threshold=0.83))
+    runtime = svc.Runtime()
+
+    svc._load_detector(runtime)
+
+    assert runtime.mode == "real"
+    assert runtime.threshold == pytest.approx(0.83)
+
+
+def test_uncalibrated_bundle_falls_back_with_warning(monkeypatch, tmp_path, capsys):
+    """模型包没带阈值时用兜底值，但必须把这件事打印出来。"""
+    _patch_bundle(monkeypatch, tmp_path, bundle=_fake_bundle(threshold=None))
+    runtime = svc.Runtime()
+
+    svc._load_detector(runtime)
+
+    assert runtime.mode == "real"
+    assert runtime.threshold == pytest.approx(svc.THRESHOLD)
+    assert "未携带 threshold" in capsys.readouterr().out
+
+
+# ── C7 import 无副作用 ──────────────────────────────────────
+def test_import_does_not_load_model():
+    """import service.main 不读模型文件、不要求模型存在、不打印加载日志。
+
+    用子进程跑：既能验证"没有 JIANZHEN_MOCK 也能 import"（改造前会直接 SystemExit），
+    又不会被本进程已启动的 lifespan 状态干扰。
+    """
+    env = {k: v for k, v in os.environ.items() if k not in {"JIANZHEN_MOCK", "JIANZHEN_REQUIRE_MODEL"}}
+    code = "import service.main as m; print('IMPORT_OK', hasattr(m.app.state, 'runtime'))"
+
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(AI_DIR),
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "IMPORT_OK False" in result.stdout
+    assert "已加载模型" not in result.stdout + result.stderr
+
+
+def test_requests_before_startup_get_503():
+    """启动流程没走完时不提供任何数据，而不是返回 mock 假结果。"""
+    request = types.SimpleNamespace(app=types.SimpleNamespace(state=types.SimpleNamespace()))
+
+    with pytest.raises(HTTPException) as exc:
+        svc._runtime(request)
+
+    assert exc.value.status_code == 503
+
+
+# ── C8 错误不外泄 + CORS 白名单 ─────────────────────────────
+def test_infer_500_hides_internal_details(client, png_bytes, monkeypatch, caplog):
+    def boom(_runtime, _path):
+        raise RuntimeError("boom at C:/secret/models/detector.joblib")
+
+    monkeypatch.setattr(svc, "_infer_path", boom)
+
+    with caplog.at_level(logging.ERROR, logger="jianzhen.service"):
+        resp = client.post("/infer", files={"file": ("sample.png", png_bytes, "image/png")})
+
+    assert resp.status_code == 500
+    detail = resp.json()["detail"]
+    assert "错误编号" in detail
+    assert "secret" not in detail and "joblib" not in detail and "boom" not in detail
+    # 细节必须留在服务端日志里，否则线上排障无从下手
+    assert "secret" in caplog.text
+
+
+def test_cors_is_disabled_by_default(client):
+    resp = client.get("/health", headers={"Origin": "http://evil.example"})
+
+    assert "access-control-allow-origin" not in resp.headers
+
+
+def test_cors_origins_come_from_env(monkeypatch):
+    monkeypatch.setenv(
+        "JIANZHEN_CORS_ORIGINS", "http://127.0.0.1:8080, http://localhost:8080 ,"
+    )
+    assert svc._cors_origins() == ["http://127.0.0.1:8080", "http://localhost:8080"]
+
+    monkeypatch.delenv("JIANZHEN_CORS_ORIGINS")
+    assert svc._cors_origins() == []

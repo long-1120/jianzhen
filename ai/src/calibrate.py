@@ -99,19 +99,17 @@ def main():
     # 阈值必须落盘，否则校准等于没做：服务端与 eval_loo 都从模型包读 threshold，
     # 读不到就退回 configs/base.yaml 的兜底值——报告的指标和线上行为就对不上了。
     if args.detector:
-        import joblib
+        from src.bundle import BundleError, ModelBundle
 
         detector_path = Path(args.detector)
         if not detector_path.is_file():
             raise SystemExit(f"--detector 指定的模型包不存在：{detector_path}")
-        bundle = joblib.load(detector_path)
-        if not isinstance(bundle, dict):
-            raise SystemExit(
-                f"{detector_path} 不是字典形式的模型包，无法写入 threshold。"
-                "请用 src/fusion.py 的 save() 重新导出。"
-            )
-        bundle["threshold"] = float(best["threshold"])
-        joblib.dump(bundle, detector_path)
+        try:
+            bundle = ModelBundle.load(detector_path)
+        except BundleError as exc:
+            raise SystemExit(f"无法写入阈值：{exc}") from None
+        bundle.threshold = float(best["threshold"])
+        bundle.save(detector_path)
         print(f"已把阈值 {best['threshold']:.2f} 写入模型包：{detector_path}")
     else:
         print(

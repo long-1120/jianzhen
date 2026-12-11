@@ -156,9 +156,14 @@ def main():
     )
 
     if args.detector:
-        bundle = joblib.load(args.detector)
-        bundle["tracer"] = final
-        joblib.dump(bundle, args.detector)
+        from .bundle import BundleError, ModelBundle
+
+        try:
+            bundle = ModelBundle.load(args.detector)
+        except BundleError as exc:
+            raise SystemExit(f"无法把溯源器注入模型包：{exc}") from None
+        bundle.tracer = final
+        bundle.save(args.detector)
         print(f"已把溯源器注入：{args.detector}")
 
 
