@@ -102,7 +102,7 @@ scripts\start_all.bat
 | --- | --- | --- |
 | Synthbuster | **当前训练数据**：9 个生成器各 200 张 + 真实图 199 张 | Hugging Face 镜像，`python tools/fetch_synthbuster.py` |
 | CIFAKE | 工程验证与消融实验（已本地就位） | Kaggle 公开下载，真实图与 Stable Diffusion 1.4 生成图各 6 万张 |
-| GenImage | 训练与评测主数据（待网络恢复后下载） | 官方项目页公开下载，含 SD、SDXL、ADM、BigGAN 等多种生成器 |
+| GenImage | 早期基线数据，本轮不再使用（前三次基线的来源，已被 Synthbuster 取代） | 官方项目页公开下载，含 SD、SDXL、ADM、BigGAN 等多种生成器 |
 | AIGC 检测赛题公开数据 | 泛化补充（可选） | 赛事平台公开下载 |
 | 真实照片 | 负样本 | 数据集自带或 CC 类公开许可图片 |
 
@@ -253,7 +253,7 @@ set TORCH_HOME=..\vendor\torch_cache
 - 仓库与代码中不得出现姓名、学号、学院等身份信息
 - 打包源码时删除 `.git` 目录
 - 材料中注明数据来源与 AI 工具使用情况，见 [docs/data.md](docs/data.md)、[docs/ai-tools.md](docs/ai-tools.md)
-- 当前 `/batch` 批量接口仅在契约中预留，尚未实现（M3 之后视进度决定）
+- `/batch` 批量接口仅在契约中预留，本轮不实现（批量检测由前端逐张调 `/api/detect` 完成）
 
 ## 团队协作
 
