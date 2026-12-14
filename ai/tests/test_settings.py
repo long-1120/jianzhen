@@ -35,7 +35,7 @@ def test_repo_config_provides_every_required_field():
     assert settings.require("model.name") == "resnet50"
     assert settings.require("infer.side") == 512
     assert settings.require("infer.confidence_floor") == pytest.approx(0.6)
-    assert settings.require("infer.max_bytes") == 10 * 1024 * 1024
+    assert settings.require("infer.max_bytes") == 32 * 1024 * 1024
     assert set(settings.require("infer.allowed_suffixes")) == {
         ".jpg",
         ".jpeg",

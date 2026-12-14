@@ -4,9 +4,14 @@ server:
 spring:
   servlet:
     multipart:
-      # 单文件与整个请求均限制为 10MB，与推理服务保持一致
-      max-file-size: 10MB
-      max-request-size: 10MB
+      # 单文件上限必须与 ai/configs/base.yaml 的 infer.max_bytes 一致（当前 32MB），
+      # 由 ai/tests/test_upload_limit.py 强制校验；request 比 file 略大，留出表单边界开销。
+      max-file-size: 32MB
+      max-request-size: 34MB
+      # 延迟解析：默认在进入控制器之前就解析 multipart，超限异常由 Spring 默认解析器处理，
+      # 响应体是空的（前端只能显示"HTTP 413"）。开启后异常发生在参数绑定阶段，
+      # DetectController 的 @ExceptionHandler 才接得到，才能回一句人话。
+      resolve-lazily: true
 
 ai:
   service:

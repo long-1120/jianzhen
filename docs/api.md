@@ -30,7 +30,7 @@ Content-Type: multipart/form-data
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| file | file | 是 | 待检测图像，支持 jpg/png/webp，单文件不超过 10MB |
+| file | file | 是 | 待检测图像，支持 jpg/png/webp，单文件不超过 32MB（上限以 `ai/configs/base.yaml` 的 `infer.max_bytes` 为准，Web 与前端必须同值，由 `ai/tests/test_upload_limit.py` 校验） |
 
 成功响应 `200`：
 
@@ -164,3 +164,4 @@ GET /api/health
 | 2026-12-11 | 模型包收敛为唯一格式 `ModelBundle`（`ai/src/bundle.py`）：旧格式与版本不匹配直接报错；包内记录 `model_name` / `infer_side`，与配置不一致拒绝启动 | — | 旧模型包必须重新导出（`src.fusion` → `src.trace --detector` → `src.calibrate --detector`）；见 ADR-006 |
 | 2026-12-11 | 模型加载移入 lifespan，运行时状态挂 `app.state`；import 不再有副作用；启动未完成返回 503 | — | 字段不变；测试与脚本可安全 import `service.main`；见 ADR-007 |
 | 2026-12-11 | 500 只回错误编号，细节写日志；CORS 默认关闭，改 `JIANZHEN_CORS_ORIGINS` 白名单 | — | 500 响应体文本变化（前端只展示 `detail`，无需改动）；见 ADR-007 |
+| 2026-12-14 | 单文件上限 10MB → 32MB；上限改由 `ai/configs/base.yaml` 的 `infer.max_bytes` 唯一决定，Web 与前端同值并由 `ai/tests/test_upload_limit.py` 强制校验 | — | 字段不变；原先 >10MB 的图（Synthbuster 1999 张里有 195 张）从 413 变为可检测；见 ADR-011 |

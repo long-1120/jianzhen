@@ -9,14 +9,18 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 import java.nio.charset.StandardCharsets;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -41,7 +45,7 @@ class DetectControllerTest {
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new DetectController(inferClient, new ObjectMapper()))
+                .standaloneSetup(new DetectController(inferClient, new ObjectMapper(), "32MB"))
                 .build();
     }
 
@@ -128,5 +132,31 @@ class DetectControllerTest {
         mockMvc.perform(get("/api/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.ai").value("down"));
+    }
+
+    /**
+     * 超限时 Spring 在进入 detect 之前就抛异常，响应体是空的。
+     * 前端只能显示"HTTP 413"，用户不知道该把图裁到多大——所以这里必须给出人话。
+     *
+     * 直接调用异常处理器：standaloneSetup 不会触发 multipart 解析器的体积检查，
+     * 走真实上传要造一个 32MB 的请求体，既慢又没必要。
+     */
+    @Test
+    void oversized_upload_returns_413_with_readable_detail() {
+        ResponseEntity<String> response = new DetectController(inferClient, new ObjectMapper(), "32MB")
+                .handleTooLarge(new MaxUploadSizeExceededException(32L * 1024 * 1024));
+
+        assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, response.getStatusCode());
+        assertTrue(response.getBody().contains("图片超过 32MB 大小限制"),
+                "提示里的数字应来自配置，实际为：" + response.getBody());
+    }
+
+    @Test
+    void oversized_detail_follows_configured_limit() {
+        ResponseEntity<String> response = new DetectController(inferClient, new ObjectMapper(), "8MB")
+                .handleTooLarge(new MaxUploadSizeExceededException(8L * 1024 * 1024));
+
+        assertTrue(response.getBody().contains("图片超过 8MB 大小限制"),
+                "改配置后提示必须跟着变，实际为：" + response.getBody());
     }
 }

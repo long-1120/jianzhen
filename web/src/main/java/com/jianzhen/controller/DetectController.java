@@ -4,9 +4,11 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jianzhen.client.InferClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -14,7 +16,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.util.unit.DataSize;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -34,10 +38,15 @@ public class DetectController {
 
     private final InferClient inferClient;
     private final ObjectMapper objectMapper;
+    /** 单文件上限，来自 application.yml（与 ai/configs/base.yaml 同值，由跨端测试校验） */
+    private final long maxFileBytes;
 
-    public DetectController(InferClient inferClient, ObjectMapper objectMapper) {
+    public DetectController(InferClient inferClient,
+                            ObjectMapper objectMapper,
+                            @Value("${spring.servlet.multipart.max-file-size}") String maxFileSize) {
         this.inferClient = inferClient;
         this.objectMapper = objectMapper;
+        this.maxFileBytes = DataSize.parse(maxFileSize).toBytes();
     }
 
     /**
@@ -72,6 +81,18 @@ public class DetectController {
         } catch (IOException ex) {
             return json(HttpStatus.BAD_REQUEST, "{\"detail\":\"读取上传文件失败\"}");
         }
+    }
+
+    /**
+     * 超过 multipart 上限时，Spring 在进入方法前就抛异常，响应体是空的。
+     * 前端只能显示"HTTP 413"，用户不知道该把图裁到多大——这里补一句人话，
+     * 数字取自配置，不写死（推理服务的 400 提示也是同一个来源）。
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<String> handleTooLarge(MaxUploadSizeExceededException ex) {
+        long limitMb = maxFileBytes / (1024 * 1024);
+        return json(HttpStatus.PAYLOAD_TOO_LARGE,
+                "{\"detail\":\"图片超过 " + limitMb + "MB 大小限制\"}");
     }
 
     /**

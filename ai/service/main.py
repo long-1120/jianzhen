@@ -338,7 +338,11 @@ async def infer(request: Request, file: Optional[UploadFile] = File(default=None
     if not data:
         raise HTTPException(status_code=400, detail="上传文件为空")
     if len(data) > MAX_BYTES:
-        raise HTTPException(status_code=400, detail="图片超过 10MB 大小限制")
+        # 上限只写在 configs/base.yaml；提示里的数字从配置算出来，
+        # 否则改了配置、提示还在说旧值，调用方会按错的数字去裁图。
+        raise HTTPException(
+            status_code=400, detail=f"图片超过 {MAX_BYTES // (1024 * 1024)}MB 大小限制"
+        )
 
     tmp_path = None
     try:

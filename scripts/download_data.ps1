@@ -76,7 +76,7 @@ Write-Host "  ├─ sdxl/          Stable Diffusion XL 生成图"
 Write-Host "  └─ midjourney/    Midjourney 生成图"
 Write-Host ""
 Write-Host "建议：各子目录图片数量尽量均衡，文件名不要包含个人信息；" -ForegroundColor Yellow
-Write-Host "      支持 jpg / jpeg / png / webp，单张建议不超过 10MB。" -ForegroundColor Yellow
+Write-Host "      支持 jpg / jpeg / png / webp，单张建议不超过 32MB（上传上限）。" -ForegroundColor Yellow
 Write-Host ""
 
 # ---------------------------------------------------------------------------

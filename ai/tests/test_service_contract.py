@@ -118,6 +118,20 @@ def test_infer_rejects_missing_file_field(client):
     assert resp.status_code == 400
 
 
+def test_infer_rejects_oversized_file(client, png_bytes, monkeypatch):
+    """超过上限必须 400，且提示里的数字跟着配置走（不写死）。
+
+    把上限临时调小来测：真造一个 32MB 的请求体既慢又占内存，
+    而"超限时拒绝"这件事与上限具体是多少无关。
+    """
+    monkeypatch.setattr(svc, "MAX_BYTES", len(png_bytes) - 1)
+
+    resp = client.post("/infer", files={"file": ("sample.png", png_bytes, "image/png")})
+
+    assert resp.status_code == 400
+    assert "大小限制" in resp.json()["detail"]
+
+
 # ── C3 fail fast ────────────────────────────────────────────
 def test_missing_model_fails_fast_by_default(monkeypatch):
     """C3 回归：默认不允许静默进 mock，缺模型必须启动失败。"""

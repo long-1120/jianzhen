@@ -401,7 +401,7 @@
       <div class="dz-empty" id="dzEmpty">
         <div class="dz-icon" aria-hidden="true">+</div>
         <p class="dz-main">点击选择图片，或拖拽到此处</p>
-        <p class="dz-hint">支持 JPG / PNG / WEBP，单张不超过 10MB，可多选批量检测</p>
+        <p class="dz-hint">支持 JPG / PNG / WEBP，单张不超过 32MB，可多选批量检测</p>
       </div>
       <div class="dz-preview" id="dzPreview" hidden>
         <img id="thumb" alt="待检测图片预览">
@@ -495,7 +495,10 @@
 (function () {
   'use strict';
 
-  var MAX_BYTES = 10 * 1024 * 1024;
+  // 上限必须与 ai/configs/base.yaml 的 infer.max_bytes 一致（当前 32MB），
+  // 由 ai/tests/test_upload_limit.py 强制校验；不一致时前端会拦掉后端本可处理的图。
+  var MAX_MB = 32;
+  var MAX_BYTES = MAX_MB * 1024 * 1024;
   var ALLOWED_EXT = ['jpg', 'jpeg', 'png', 'webp'];
 
   // 三种判决对应的徽标、进度条样式
@@ -602,7 +605,7 @@
     if (ALLOWED_EXT.indexOf(extOf(file.name)) < 0) {
       return '格式不支持：仅支持 JPG / PNG / WEBP';
     }
-    if (file.size > MAX_BYTES) return '图片超过 10MB 大小限制';
+    if (file.size > MAX_BYTES) return '图片超过 ' + MAX_MB + 'MB 大小限制';
     if (file.size === 0) return '文件内容为空，请重新选择';
     return '';
   }

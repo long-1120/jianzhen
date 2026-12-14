@@ -192,15 +192,17 @@ pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest tests -q -rs
 ```
 
-Python 侧共 162 个用例，覆盖：配置生效与 fail fast、数据集扫描/去重/划分、频域分支的形状与维度固定、
+Python 侧共 171 个用例，覆盖：配置生效与 fail fast、数据集扫描/去重/划分、频域分支的形状与维度固定、
 融合判决器的单调性与存取一致、溯源器 Top-3 与拒识、**模型包的唯一格式与旧格式拒绝**、
 **推理主链路（`features.extract` 的批处理/顺序/失败跳过/缓存读写、`eval_loo` 读缓存出带阈值的 CSV）**、
 `/infer` 字段契约、mock 的 fail-fast、启动期行为（import 无副作用、未启动 503）与错误边界（500 不外泄、CORS 白名单）、
 **架构约束（分层方向、import 无副作用、路径 hack、模块 docstring）与放行清单校验**、
-**预处理契约（裁剪不重采样、两路裁剪窗口一致）**。
+**预处理契约（裁剪不重采样、两路裁剪窗口一致）**、
+**上传大小上限的跨端一致性（Python 配置 / Spring 配置 / 前端三处同值、提示不写死数字）**。
 
-Java 侧 13 个用例（`mvn -B test`）：`InferClient` 的字段名/文件名/健康检查降级，
-`DetectController` 的透传与三种错误区分（未传文件 / 推理服务不可用 / 推理服务报错）。
+Java 侧 15 个用例（`mvn -B test`）：`InferClient` 的字段名/文件名/健康检查降级，
+`DetectController` 的透传与三种错误区分（未传文件 / 推理服务不可用 / 推理服务报错），
+以及超限时的 413 提示（数字来自配置，改配置后提示跟着变）。
 
 CI 有三个 job：`unit` 用轻量环境做快速反馈；`full` 装完整依赖跑全量，并额外检查
 **不允许出现 skip**（`scripts/check_no_skip.py`）——依赖缺失时 pytest 会静默跳过，
