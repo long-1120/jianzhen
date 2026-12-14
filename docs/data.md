@@ -98,3 +98,39 @@ python tools/fetch_synthbuster.py --out data/raw_synthbuster --per-generator 200
 已知限制：溯源器对**训练时没见过的生成器**几乎不拒识（留一实验拒识率 0%~6%），
 即"未知来源"这一档在溯源上基本失效；被缩放过的真实照片会被判成生成图。
 两条均已登记在 `docs/debt_allowlist.py`。
+
+## 八、缩放/重压缩增广实验（2026-12-14，未上线）
+
+针对"被缩放过的真实照片会被判成生成图"，试了一轮训练增广。**结论是不上线**，
+决策、完整数据与被否决方案见 [ADR-010](adr/ADR-010-缩放增广实验与不上线的理由.md)。
+
+复现（在 `ai` 目录下）：
+
+```bash
+python tools/make_augmented.py --src data/raw_synthbuster --dst data/raw_synthbuster_aug
+python -m src.features --root data/raw_synthbuster_aug --out out/sb/feat_aug --side 512
+python -m src.freq_features --align out/sb/feat_aug.npz --out out/sb/freq_aug.npz
+python tools/retrain_robust.py --base-spatial out/sb/feat.npz --base-freq out/sb/freq.npz \
+    --aug-spatial out/sb/feat_aug.npz --aug-freq out/sb/freq_aug.npz --out models/detector.joblib
+```
+
+`retrain_robust.py` 按「（生成器, 源图）」**分组切分**——增广是同一张源图的多个变体，
+随机切分会让同源变体同时落进训练集与测试集，指标虚高且看不出来。
+
+测试集（3000 张，真实 300 / 生成 2700）实测：
+
+| 变体 | 误报 A | 误报 B | AUC A | AUC B |
+| --- | --- | --- | --- | --- |
+| native | 0.1000 | 0.1333 | **0.9974** | 0.9307 |
+| ds512 | **1.0000** | 0.3833 | **0.4175** | 0.8186 |
+| ds1024 | **1.0000** | 0.3667 | 0.4312 | 0.8555 |
+| jpeg70 | 0.2167 | 0.1500 | 0.9398 | 0.9418 |
+| ds512jpg70 | **1.0000** | 0.4500 | 0.4591 | 0.8311 |
+
+（A = 仅原生训练，B = 原生 + 增广训练；阈值 A=0.27、B=0.95）
+
+- A 在缩放图上 AUC 只有 0.4175，**比瞎猜还差**——坐实了"高频噪声 = 真实"这条捷径；
+- B 把缩放 AUC 拉到 0.8186，但原生 AUC 掉到 0.9307，且**没有任何阈值能满足误报 ≤1%**；
+- 溯源器反而变好：Top1 0.5133 → 0.5978、Top3 0.7826 → 0.9000。
+
+因此模型包**未被覆盖**，线上仍是 ADR-009 口径；这条缺陷继续登记在 `docs/debt_allowlist.py`。
