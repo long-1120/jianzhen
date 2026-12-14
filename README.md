@@ -162,7 +162,8 @@ python -m src.trace --spatial out/sb/feat.npz --freq out/sb/freq.npz --feature b
 python -m src.calibrate --spatial out/sb/feat.npz --freq out/sb/freq.npz --detector models/detector.joblib
 
 # 留一生成器泛化实验（核心）；阈值默认取模型包里的线上值，也可用 --threshold 显式指定
-python -m src.eval_loo --root data/raw_synthbuster --model resnet50 --out out/loo.csv
+# 实测（阈值 0.95）：平均 AUC 0.9750、最差 glide 0.8765；但同阈值下 firefly 召回只有 0.3600
+python -m src.eval_loo --feat out/sb/feat.npz --freq out/sb/freq.npz --out out/sb/loo_fusion.csv
 
 # 导出 ONNX 并量化
 python -m src.export_onnx --model resnet50 --out models/backbone.onnx
