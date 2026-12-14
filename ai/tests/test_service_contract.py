@@ -199,10 +199,10 @@ def test_legacy_bundle_refuses_to_start_by_default(monkeypatch, tmp_path):
 
 
 def test_side_mismatch_refuses_to_start(monkeypatch, tmp_path):
-    """推理长边与配置不一致会让分数漂移，必须拒绝启动而不是"能跑就行"。"""
+    """推理边长（裁剪边长）与配置不一致会让分数漂移，必须拒绝启动而不是"能跑就行"。"""
     _patch_bundle(monkeypatch, tmp_path, bundle=_fake_bundle(infer_side=svc.INFER_SIDE + 1))
 
-    with pytest.raises(SystemExit, match="长边"):
+    with pytest.raises(SystemExit, match="边长"):
         svc._load_detector(svc.Runtime())
 
 

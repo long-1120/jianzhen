@@ -8,13 +8,13 @@
 |---|---|---|---|---|
 | PyTorch | 2.15 | 张量计算与推理 | BSD 风格 | 开源（Meta 主导），非国产 |
 | torchvision | 0.29 | 图像预处理与基础模型 | BSD 风格 | 开源，非国产 |
-| timm | 1.0 | 预训练视觉主干（ResNet 等） | Apache-2.0 | 开源，非国产 |
+| timm | 1.0 | 预训练视觉主干（备选后端；现行模型用 torchvision 权重） | Apache-2.0 | 开源，非国产 |
 | OpenCV | 5.1 | 图像读写、滤波、缩略 | Apache-2.0 | 开源，非国产 |
 | NumPy | 2.5 | 傅里叶变换与数值计算 | BSD 风格 | 开源，非国产 |
 | scikit-learn | 1.9 | 线性分类器与评测指标 | BSD 风格 | 开源，非国产 |
 | FastAPI / Uvicorn | 0.165 / 0.54 | 本地推理服务 | MIT / BSD | 开源，非国产 |
 | Spring Boot | 3.2 | 本地业务服务 | Apache-2.0 | 开源，非国产 |
-| ONNX Runtime | 1.32 | 量化模型的本地推理 | MIT | 开源，非国产 |
+| ONNX Runtime | 1.32 | 仅 `src/export_onnx.py` 的可选导出/量化脚本使用，**线上推理未采用**（见 ADR-006） | MIT | 开源，非国产 |
 | Grad-CAM | 1.5 | 伪影热力图 | MIT | 开源，非国产 |
 
 说明：

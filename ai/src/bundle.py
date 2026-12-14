@@ -22,7 +22,7 @@
 ``tracer``      生成器溯源器（可选；没有时响应的 ``trace_available`` 为 false）
 ``threshold``   判决阈值（可选；``None`` 表示未经 ``src/calibrate.py`` 校准）
 ``model_name``  导出时的主干名；服务端发现与配置不一致就拒绝启动
-``infer_side``  导出时的推理长边；同上（长边不一致会让同一张图的分数漂移）
+``infer_side``  导出时的推理边长（裁剪边长，见 ADR-009）；同上（边长不一致会让同一张图的分数漂移）
 
 用法::
 

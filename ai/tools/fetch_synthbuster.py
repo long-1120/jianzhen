@@ -8,8 +8,8 @@
 
 本脚本只负责"把图放进对的目录"，**不做任何预处理**：各生成器原生分辨率从
 256（GLIDE）到 4288（RAISE 真实图）不等，尺度统一由特征提取阶段的
-`src/features.py::_fit_side_pil` 完成（长边缩放到 `infer.side`），训练与推理
-走同一条规则。
+`src/features.py::_prep_native_pil` 完成（原生分辨率居中裁剪到 `infer.side`，
+尽量不重采样，见 ADR-009），训练与推理走同一条规则。
 
 用法（在 `ai` 目录下）::
 

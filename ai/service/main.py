@@ -150,8 +150,8 @@ def _load_detector(runtime: Runtime) -> None:
         )
     if bundle.infer_side and int(bundle.infer_side) != INFER_SIDE:
         raise SystemExit(
-            f"[错误] 模型包推理长边与配置不一致：包内 {bundle.infer_side}，配置 {INFER_SIDE}。\n"
-            "        长边不同会让同一张图的分数漂移，必须重新训练或改回配置。"
+            f"[错误] 模型包推理边长与配置不一致：包内 {bundle.infer_side}，配置 {INFER_SIDE}。\n"
+            "        边长（裁剪边长）不同会让同一张图的分数漂移，必须重新训练或改回配置。"
         )
 
     threshold = bundle.threshold

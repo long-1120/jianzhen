@@ -115,10 +115,13 @@ def main() -> int:
 
     # 5. Java 侧
     if args.java:
-        if shutil.which("mvn") is None:
+        # Windows 上 which 找到的是 mvn.cmd，直接传 "mvn" 会 FileNotFoundError，
+        # 必须用 which 返回的完整路径（cmd 扩展名不能省）。
+        mvn = shutil.which("mvn")
+        if mvn is None:
             print("[失败] --java 需要 mvn，但当前环境找不到")
             return 1
-        code = _run("Java 单元测试", ["mvn", "-B", "test"], WEB_DIR)
+        code = _run("Java 单元测试", [mvn, "-B", "test"], WEB_DIR)
         if code:
             return code
 

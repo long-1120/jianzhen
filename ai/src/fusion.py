@@ -114,7 +114,7 @@ def main():
         "--infer-side",
         type=int,
         default=0,
-        help="写入模型包的推理长边；0 表示取 configs/base.yaml 的 infer.side",
+        help="写入模型包的推理边长（裁剪边长）；0 表示取 configs/base.yaml 的 infer.side",
     )
     parser.add_argument(
         "--max-samples", type=int, default=0, help="每类最多用多少张训练，0 表示不限"

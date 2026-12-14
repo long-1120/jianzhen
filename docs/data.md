@@ -70,7 +70,7 @@ GenImage 的 `real` 只覆盖 ImageNet 物体照片，对手机日常拍摄（�
 | 授权 | 学术研究用途，引用原论文；不二次分发 |
 | 实际取用 | 每个生成器按文件名排序取前 200 张，真实图前 200 张（其中 1 张镜像侧下载失败，实得 199 张） |
 | 本地位置 | `ai/data/raw_synthbuster/<生成器名>/`（数据目录不入库） |
-| 原生分辨率 | GLIDE 256×256、SD 1.3/1.4 512×512、SD 2 / SDXL 704×1408、DALL·E 2/3 1024×1024、Midjourney v5 1344×896、Firefly 2688×1536、真实图 4288×2848 |
+| 原生分辨率 | 见下方「生成器目录名对照」 |
 
 复现方式（在 `ai` 目录下）：
 
@@ -80,6 +80,25 @@ python tools/fetch_synthbuster.py --out data/raw_synthbuster --per-generator 200
 
 脚本按文件名排序取前 N 张（结果可复现）、支持断点续传、显式绕过系统代理
 （本机走代理时 hf-mirror 会返回 403）。
+
+### 生成器目录名对照
+
+目录名即生成器名（`ai/data/raw_synthbuster/<目录名>/`），也是溯源器输出的类别名。
+**这份清单的机器可读来源是 `ai/tools/fetch_synthbuster.py` 的 `GENERATORS`**，
+由 `ai/tests/test_docs_consistency.py` 校验本文与它一致——避免文档写的类别数和模型实际输出的对不上。
+
+| 目录名 / 溯源类别 | 模型 | 原生分辨率 |
+| --- | --- | --- |
+| `dalle2` | DALL·E 2 | 1024×1024 |
+| `dalle3` | DALL·E 3 | 1024×1024 |
+| `firefly` | Adobe Firefly | 2688×1536 |
+| `glide` | GLIDE | 256×256 |
+| `midjourney-v5` | Midjourney v5 | 1344×896 |
+| `stable-diffusion-1-3` | Stable Diffusion 1.3 | 512×512 |
+| `stable-diffusion-1-4` | Stable Diffusion 1.4 | 512×512 |
+| `stable-diffusion-2` | Stable Diffusion 2 | 704×1408 |
+| `stable-diffusion-xl` | SDXL | 704×1408 |
+| `real` | RAISE 真实图（负样本，不参与溯源） | 4288×2848 |
 
 ### 预处理口径（重要）
 

@@ -132,6 +132,18 @@ ALLOWLIST: tuple[Debt, ...] = (
         "重跑 ai/tools/retrain_robust.py；出现「原生 AUC 不掉且缩放 AUC ≥ 0.95」的方案时重新评估上线。",
     ),
     Debt(
+        id="docs-vs-bundle-not-checked-in-ci",
+        path="ai/tests/test_docs_consistency.py",
+        anchor="CI 里没有模型包，这条只做「不冲突」检查",
+        problem="文档与模型包的一致性（溯源类别、判决阈值）只能在本地校验：模型包不入库，"
+        "CI 里 test_docs_consistency.py 拿不到它，这两条断言在 CI 上等于没跑。",
+        reason="模型包与数据集都不入库是既定约束（离线交付 + 不二次分发），"
+        "CI 只能校验文档之间、以及文档与 tools/fetch_synthbuster.py 的 GENERATORS 是否自洽。",
+        basis="docs/limits.md、docs/data.md 第七节",
+        review_when="模型包（或一个只含类别名与阈值的小型元数据文件）能入库后，"
+        "把这两条断言从「本地生效」改成无条件执行。",
+    ),
+    Debt(
         id="tracer-does-not-reject-unknown-generators",
         path="ai/src/trace.py",
         anchor="最高概率低于 0.4 时返回空列表",
