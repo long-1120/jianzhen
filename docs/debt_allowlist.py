@@ -148,10 +148,41 @@ ALLOWLIST: tuple[Debt, ...] = (
         path="ai/src/trace.py",
         anchor="最高概率低于 0.4 时返回空列表",
         problem="溯源器对训练时没见过的生成器几乎不拒识：留一实验里被留出的生成器"
-        "Top1 命中 0，拒识率只有 0%~6%，会被自信地归到某个已知生成器。",
+        "Top1 命中 0，拒识率只有 0.0000~0.0600，会被自信地归到某个已知生成器。"
+        "更严重的是它**不能当第二意见**：区分「未知生成图 vs 真实图」的平均 AUC 只有 0.4623"
+        "（等同随机，多数折低于 0.5，真实图拿到的 max-prob 反而更高）。",
         reason="0.4 这个拒识阈值是按已知类内分布定的，没有用留一实验校准过；"
-        "要修需要把拒识阈值也纳入 calibrate 的口径。",
-        basis="docs/data.md 第七节、ai/src/trace.py 的 --loo 输出",
-        review_when="把拒识阈值改为按留一实验校准（或改用 one-vs-rest 的置信度）后重测。",
+        "要修需要把拒识阈值也纳入 calibrate 的口径。"
+        "2026-12-14 曾设想用它提示未知生成器，实测否掉后撤回（见 ADR-013）。",
+        basis="docs/data.md 第七节、ai/src/trace.py 的 --loo 输出、docs/baseline.md「未知生成器的三条补救路径」",
+        review_when="把拒识阈值改为按留一实验校准（或改用 one-vs-rest 的置信度）后重测；"
+        "若留一溯源器对未知生成器的区分 AUC 仍低于 0.6，就放弃「溯源器兼作未知探测器」这条路。",
+    ),
+    Debt(
+        id="small-native-image-unreliable",
+        path="ai/service/main.py",
+        anchor="图片短边仅",
+        problem="短边不足 infer.side 的图会被预处理放大（唯一引入插值的情形），这条路径对真实照片不可靠："
+        "原生 384 的真实图有 0.500 被判成 fake（原生 512 基线 0.020），中位分数 0.9451。"
+        "截图、表情包、网页缩略图都会走到这里。",
+        reason="修它要么改预处理（小图改用填充而不是放大）并重训，要么引入多尺度训练，"
+        "都属于要重训模型包的动作，代价与缩放增广实验同量级（见 ADR-010）。"
+        "当前选择是把条件说清楚：响应新增 caveats 字段提示适用性，不改 verdict。",
+        basis="docs/baseline.md「原生小图（短边不足 512）实测」、docs/limits.md L6、docs/adr/ADR-013-阈值不动与适用性提示.md",
+        review_when="拿到原生小图样本（不是从大图裁出来的）后重测；"
+        "若小图改用填充预处理并重训后，原生 384 误报降到 0.0500 以下且原生 512 指标不掉，再评估上线。",
+    ),
+    Debt(
+        id="backend-not-in-older-bundles",
+        path="ai/src/bundle.py",
+        anchor="backend: str = \"\"",
+        problem="模型包从 2026-12-14 起才记录主干后端；此前导出的包 backend 为空，"
+        "服务启动时只能提示「无法校验」，不会拒绝——用错主干（timm vs torchvision）"
+        "仍可能静默发生，代价是同一批真实图基线判对率从 0.940 掉到 0.870。",
+        reason="老模型包不在库里（权重不入库），无法统一补写；强制拒绝等于要求所有持有者重训。"
+        "因此保留启动警告，并在配置里把后端固定为 torchvision（不再 auto）。",
+        basis="docs/baseline.md「顺带发现：用错主干后端会静默掉点」、docs/adr/ADR-013-阈值不动与适用性提示.md",
+        review_when="所有在用的模型包都按新流程导出（特征缓存记录 backend、模型包写入 backend）后，"
+        "把启动时的警告改成拒绝启动。",
     ),
 )

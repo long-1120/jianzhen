@@ -67,10 +67,10 @@ class FusionDetector:
         except Exception:
             return None
 
-    def save(self, path, *, model_name=None, infer_side=None):
+    def save(self, path, *, model_name=None, infer_side=None, backend=None):
         """保存为模型包（``src.bundle.ModelBundle``，唯一格式）。
 
-        ``model_name`` / ``infer_side`` 记录"这个判决器是按什么口径训出来的"，
+        ``model_name`` / ``infer_side`` / ``backend`` 记录"这个判决器是按什么口径训出来的"，
         服务端启动时会与配置比对，不一致就拒绝启动——口径对不上时分数会漂移，
         而这种错误不会自己暴露。默认取 ``configs/base.yaml`` 的值。
         """
@@ -81,11 +81,13 @@ class FusionDetector:
             fusion=self,
             model_name=str(cfg("model.name") if model_name is None else model_name),
             infer_side=int(cfg("infer.side") if infer_side is None else infer_side),
+            backend=str(cfg("model.backend") if backend is None else backend),
         )
         p = bundle.save(path)
         print(
             f"融合模型已保存：{p}"
             f"（model_name={bundle.model_name}，infer_side={bundle.infer_side}，"
+            f"backend={bundle.backend or '未记录'}，"
             "threshold 未写入，需运行 src.calibrate 校准）"
         )
         return p
@@ -115,6 +117,14 @@ def main():
         type=int,
         default=0,
         help="写入模型包的推理边长（裁剪边长）；0 表示取 configs/base.yaml 的 infer.side",
+    )
+    parser.add_argument(
+        "--backend",
+        default="",
+        help=(
+            "写入模型包的主干后端；留空时优先取空域特征缓存里记录的实际后端，"
+            "缓存没记才用 configs/base.yaml 的 model.backend"
+        ),
     )
     parser.add_argument(
         "--max-samples", type=int, default=0, help="每类最多用多少张训练，0 表示不限"
@@ -167,10 +177,25 @@ def main():
             f"AP={average_precision_score(labels, proba):.4f}"
         )
 
+    # 后端以「特征实际是哪来的」为准：缓存里记了就不让命令行覆盖，
+    # 否则人一句 --backend torchvision 就能把 timm 特征训出的包写成 torchvision 口径。
+    from .features import load_cache_meta
+
+    meta = load_cache_meta(args.spatial)
+    backend = args.backend or meta.get("backend", "")
+    if args.backend and meta.get("backend") and args.backend != meta["backend"]:
+        raise SystemExit(
+            f"--backend {args.backend} 与特征缓存记录的实际后端 {meta['backend']} 不一致："
+            f"{args.spatial}\n        两种权重的特征不可混用，请按缓存口径重新提取特征。"
+        )
+    if not backend:
+        print("[警告] 特征缓存未记录后端，模型包 backend 留空——服务端启动时会提示口径未知")
+
     detector.save(
         args.out,
         model_name=args.model_name or None,
         infer_side=args.infer_side or None,
+        backend=backend or None,
     )
 
 

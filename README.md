@@ -60,14 +60,15 @@ torch 只在真实推理（加载主干、出热力图）时才按需导入—�
 的依赖才能看界面"，演示模式就没有意义了。该性质由
 `ai/tests/test_service_contract.py::test_mock_mode_does_not_need_torch` 守住。
 
-运行参数（模型名、推理边长、兜底阈值、置信度下限、大小上限、监听地址）统一写在
+运行参数（模型名、**主干后端**、推理边长、兜底阈值、置信度下限、大小上限、监听地址）统一写在
 `ai/configs/base.yaml`，由 `ai/src/settings.py` 读取；代码里不再保留业务常量，
 配置缺字段会直接启动失败（见 `ai/tests/test_settings.py`）。
 
 **模型包只有一种格式**（`ai/src/bundle.py` 的 `ModelBundle`）：旧格式或 `schema_version`
 不匹配会直接启动失败并提示怎么重新导出，不再"兼容三种格式"。包内记录了训练时的
-`model_name` / `infer_side`，与配置不一致同样拒绝启动——口径对不上时分数会漂移，
-而且不会自己暴露。重新导出的顺序：
+`model_name` / `infer_side` / `backend`，与配置不一致同样拒绝启动——口径对不上时分数会漂移，
+而且不会自己暴露（后端尤其隐蔽：timm 与 torchvision 的权重不同，实测只换后端，
+同一批真实图的判对率就从 0.940 掉到 0.870）。重新导出的顺序：
 
 ```bash
 python -m src.fusion --spatial <空域.npz> --freq <频域.npz> --out models/detector.joblib
@@ -140,7 +141,7 @@ cd ai
 # 单图频谱与残差可视化
 python -m src.freq_branch --img data/raw/real/001.jpg --out out/
 
-# 提取特征并缓存（Hugging Face 不可达时加 --backend torchvision）
+# 提取特征并缓存（后端取 configs/base.yaml 的 model.backend；缓存会记下实际用的后端）
 # --side 是裁剪边长：短边够大就居中裁剪、不重采样，短边不够才放大
 python -m src.features --root data/raw_synthbuster --model resnet50 --side 512 --out out/sb/feat
 
@@ -193,7 +194,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 python -m pytest tests -q -rs
 ```
 
-Python 侧共 184 个用例（本地存在模型包时有 10 个会 skip，CI 的 `full` 环境全跑），覆盖：
+Python 侧共 202 个用例（本地存在模型包时有 11 个会 skip，CI 的 `full` 环境全跑），覆盖：
 配置生效与 fail fast、数据集扫描/去重/划分、频域分支的形状与维度固定、
 融合判决器的单调性与存取一致、溯源器 Top-3 与拒识、**模型包的唯一格式与旧格式拒绝**、
 **推理主链路（`features.extract` 的批处理/顺序/失败跳过/缓存读写、`eval_loo` 读缓存出带阈值的 CSV）**、
@@ -201,6 +202,8 @@ Python 侧共 184 个用例（本地存在模型包时有 10 个会 skip，CI �
 **架构约束（分层方向、import 无副作用、路径 hack、模块 docstring）与放行清单校验**、
 **预处理契约（裁剪不重采样、两路裁剪窗口一致）**、
 **上传大小上限的跨端一致性（Python 配置 / Spring 配置 / 前端三处同值、提示不写死数字）**、
+**适用性提示 `caveats`（短边不足时给出、不改判决、读不出尺寸不把推理搞挂）**、
+**主干后端口径（特征缓存记录实际后端、模型包记录 backend、服务端不一致就拒绝启动）**、
 **文档与实现的一致性（对外文档不得出现已作废口径、溯源类别数与生成器清单一致、
 `limits.md` 里每个指标数字都必须有出处、文档引用的债务 id 必须存在）**。
 

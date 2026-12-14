@@ -46,6 +46,7 @@ Content-Type: multipart/form-data
   ],
   "elapsed_ms": 210,
   "mode": "real",
+  "caveats": [],
   "images": {
     "heatmap": "data:image/png;base64,...",
     "spectrum": "data:image/png;base64,...",
@@ -64,6 +65,7 @@ Content-Type: multipart/form-data
 | source_top3 | array | 长度 0 ~ 3 | 判定为 `fake` 时给出；按概率降序 |
 | elapsed_ms | int | >= 0 | 服务端推理耗时，不含网络 |
 | mode | string | `mock` / `real` | 便于前端区分演示数据 |
+| caveats | array | 长度 0 ~ N，元素为 string | **适用性提示**，每条是一句可直接展示的话；空数组表示无提示。只描述"这张图不在模型适用范围内"，**不影响 verdict**——把"模型不确定"（`unknown`）和"输入不适用"（`caveats`）分开 |
 | images | object | 三个 key 均可能为 null | base64 data URL，可直接放进 img 的 src |
 
 错误响应：
@@ -165,3 +167,4 @@ GET /api/health
 | 2026-12-11 | 模型加载移入 lifespan，运行时状态挂 `app.state`；import 不再有副作用；启动未完成返回 503 | — | 字段不变；测试与脚本可安全 import `service.main`；见 ADR-007 |
 | 2026-12-11 | 500 只回错误编号，细节写日志；CORS 默认关闭，改 `JIANZHEN_CORS_ORIGINS` 白名单 | — | 500 响应体文本变化（前端只展示 `detail`，无需改动）；见 ADR-007 |
 | 2026-12-14 | 单文件上限 10MB → 32MB；上限改由 `ai/configs/base.yaml` 的 `infer.max_bytes` 唯一决定，Web 与前端同值并由 `ai/tests/test_upload_limit.py` 强制校验 | — | 字段不变；原先 >10MB 的图（Synthbuster 1999 张里有 195 张）从 413 变为可检测；见 ADR-011 |
+| 2026-12-14 | 新增 `caveats` 数组：短边不足 `infer.side` 的图（推理时会被放大）返回一条适用性提示；**不改 verdict** | — | 新增字段，mock 与 real 都会返回；前端展示提示，Java 层原样透传无需改动；见 ADR-013 |

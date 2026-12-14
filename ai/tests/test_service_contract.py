@@ -37,6 +37,7 @@ REQUIRED_FIELDS = {
     "trace_available",
     "elapsed_ms",
     "mode",
+    "caveats",
     "images",
 }
 
@@ -87,6 +88,48 @@ def test_infer_returns_every_contract_field(client, png_bytes):
     assert isinstance(body["trace_available"], bool)
     assert isinstance(body["elapsed_ms"], int) and body["elapsed_ms"] >= 0
     assert body["mode"] == "mock"
+
+
+# ── 适用性提示（caveats）────────────────────────────────────
+def test_low_resolution_image_gets_caveat(client, png_bytes):
+    """契约层：提示必须给出，且**不能改判决**。
+
+    把"输入不适用"塞进 unknown 会让调用方分不清"模型不确定"和"这张图不该拿来判"。
+    本地存在模型包时本用例会跳过（client fixture 的既有约定），此时看下面三条单元测试。
+    """
+    resp = client.post("/infer", files={"file": ("sample.png", png_bytes, "image/png")})
+    body = resp.json()
+
+    assert body["caveats"], "短边 64 的图应当带适用性提示"
+    assert str(svc.INFER_SIDE) in body["caveats"][0], "提示里的边长应来自配置"
+    assert body["verdict"] == "fake", "提示不应改动判决"
+
+
+def test_caveats_flag_short_side_and_use_configured_side(tmp_path):
+    """短边不足 infer.side 时给出提示，数字分别来自实际图片与配置。"""
+    path = tmp_path / "small.png"
+    Image.new("RGB", (64, 200), color=(10, 20, 30)).save(path)
+
+    caveats = svc._caveats(path)
+
+    assert len(caveats) == 1
+    assert "64" in caveats[0], f"应带上实际短边像素，实际：{caveats[0]}"
+    assert str(svc.INFER_SIDE) in caveats[0], f"边长应来自配置，实际：{caveats[0]}"
+
+
+def test_caveats_empty_when_resolution_sufficient(tmp_path):
+    path = tmp_path / "big.png"
+    Image.new("RGB", (svc.INFER_SIDE, svc.INFER_SIDE), color=(10, 20, 30)).save(path)
+
+    assert svc._caveats(path) == [], "短边达标不应给提示，否则提示会变成噪音"
+
+
+def test_caveats_never_break_inference(tmp_path):
+    """读不出尺寸时返回空列表：提示是附加信息，不能把推理本身搞挂。"""
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not a png")
+
+    assert svc._caveats(broken) == []
 
 
 def test_infer_images_are_data_urls(client, png_bytes):
@@ -156,6 +199,7 @@ def _fake_bundle(**overrides):
     fields = {
         "model_name": svc.MODEL_NAME,
         "infer_side": svc.INFER_SIDE,
+        "backend": svc.BACKEND,
         "threshold": 0.5,
         "fusion": object(),
         "tracer": None,
@@ -211,6 +255,37 @@ def test_backbone_mismatch_refuses_to_start(monkeypatch, tmp_path):
 
     with pytest.raises(SystemExit, match="主干"):
         svc._load_detector(svc.Runtime())
+
+
+def test_backend_mismatch_refuses_to_start(monkeypatch, tmp_path):
+    """timm 与 torchvision 的 resnet50 权重不同，用错后端分数会漂且不会自己暴露。"""
+    other = "timm" if svc.BACKEND != "timm" else "torchvision"
+    _patch_bundle(monkeypatch, tmp_path, bundle=_fake_bundle(backend=other))
+    monkeypatch.delenv("JIANZHEN_BACKEND", raising=False)
+
+    with pytest.raises(SystemExit, match="后端"):
+        svc._load_detector(svc.Runtime())
+
+
+def test_env_override_must_match_bundle(monkeypatch, tmp_path):
+    """环境变量只是临时覆盖，不能绕过口径守卫把服务带到错误的主干上。"""
+    other = "timm" if svc.BACKEND != "timm" else "torchvision"
+    _patch_bundle(monkeypatch, tmp_path, bundle=_fake_bundle(backend=other))
+    monkeypatch.setenv("JIANZHEN_BACKEND", other)  # 与包一致 → 允许
+
+    svc._load_detector(svc.Runtime())  # 不抛异常
+
+
+def test_bundle_without_backend_only_warns(monkeypatch, tmp_path, capsys):
+    """老模型包没有 backend 字段：不能因此拒绝启动（否则等于强制重训），但必须提示。"""
+    _patch_bundle(monkeypatch, tmp_path, bundle=_fake_bundle(backend=""))
+    monkeypatch.delenv("JIANZHEN_BACKEND", raising=False)
+    runtime = svc.Runtime()
+
+    svc._load_detector(runtime)
+
+    assert runtime.mode == "real"
+    assert "未记录主干后端" in capsys.readouterr().out
 
 
 def test_matching_bundle_enters_real_mode(monkeypatch, tmp_path):

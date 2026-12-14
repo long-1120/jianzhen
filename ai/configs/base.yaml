@@ -8,6 +8,10 @@
 
 model:
   name: resnet50
+  # 主干后端：timm 与 torchvision 的 resnet50 权重不同（a1_in1k vs IMAGENET1K_V2），
+  # 特征空间不同、不可混用。现行模型包与 baseline.md 的所有数字都是 torchvision 口径，
+  # 所以这里不能写 auto——auto 会优先 timm，等于默认用错主干而分数只是"看起来正常"。
+  backend: torchvision
   # 训练侧特征提取：裁剪成 side×side 后送入冻结主干，主干内部再缩到 image_size
   image_size: 224
   batch_size: 32

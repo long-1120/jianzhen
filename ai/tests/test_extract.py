@@ -193,3 +193,39 @@ def test_save_and_load_cache_roundtrip(tmp_path):
     data = np.load(written, allow_pickle=False)
     assert list(data["y"]) == [0, 1]
     assert list(data["generators"]) == ["real", "sd14"]
+
+
+def test_cache_records_extraction_backend(tmp_path):
+    """缓存必须记下「特征实际是哪来的」：建包时靠它写 backend，服务端靠它守口径。"""
+    records = [{"path": "data/raw/real/a.jpg", "label": 0, "generator": "real"}]
+    X = np.zeros((1, DIM), dtype=np.float32)
+
+    written = features.save_cache(
+        tmp_path / "feat", X, records,
+        meta={"backend": "torchvision", "model_name": "resnet50", "side": 512},
+    )
+
+    assert features.load_cache_meta(written) == {
+        "backend": "torchvision",
+        "model_name": "resnet50",
+        "side": 512,
+    }
+
+
+def test_old_cache_without_meta_reports_unknown(tmp_path):
+    """老缓存没有口径键：返回空字典，而不是猜一个后端出来。"""
+    records = [{"path": "data/raw/real/a.jpg", "label": 0, "generator": "real"}]
+    X = np.zeros((1, DIM), dtype=np.float32)
+
+    written = features.save_cache(tmp_path / "feat", X, records)
+
+    assert features.load_cache_meta(written) == {}
+
+
+def test_backbone_backend_reports_actual_backend():
+    """记的是「实际用的后端」，不是「请求的」——auto 可能回退过。"""
+    model = _FakeModel()
+    features._tag_backend(model, "torchvision")
+
+    assert features.backbone_backend((model, None)) == "torchvision"
+    assert features.backbone_backend(_FakeModel()) == "unknown"

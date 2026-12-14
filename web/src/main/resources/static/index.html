@@ -234,8 +234,22 @@
     line-height: 1.6;
   }
 
-  .card.is-mock { position: relative; overflow: hidden; }
+  /* 适用性提示：输入不在模型适用范围内（例如短边不足、推理时被放大）。
+     与 MOCK 横幅区分开——这不是"数据是假的"，而是"结论对这张图不可靠"。 */
+  .caveat-box {
+    margin: 0 0 16px;
+    padding: 10px 14px;
+    border: 1px solid rgba(217, 154, 27, 0.45);
+    border-radius: var(--radius);
+    background: rgba(217, 154, 27, 0.10);
+    color: #96690d;
+    font-size: 13px;
+    line-height: 1.6;
+  }
 
+  .caveat-box ul { margin: 0; padding-left: 18px; }
+
+  .card.is-mock { position: relative; overflow: hidden; }
   .card.is-mock::after {
     content: "MOCK 演示数据";
     position: absolute;
@@ -428,6 +442,10 @@
       MOCK 演示模式：推理服务未加载模型，以下判决为占位假数据，不可作为检测结论。
     </div>
 
+    <div class="caveat-box" id="caveatBox" hidden>
+      <ul id="caveatList"></ul>
+    </div>
+
     <div class="verdict-row">
       <span class="badge" id="verdictBadge">—</span>
       <span class="tag" id="modeTag" hidden></span>
@@ -443,7 +461,7 @@
         <div class="progress-inner" id="confidenceBar"></div>
       </div>
       <p class="confidence-note" id="scoreNote">AI 生成概率 —</p>
-      <p class="confidence-note">本模型基于 GenImage 训练，对截图、强压缩图片的结果仅供参考</p>
+      <p class="confidence-note">本模型基于 Synthbuster 训练，对截图、强压缩图片的结果仅供参考</p>
     </div>
 
     <div class="section">
@@ -526,6 +544,8 @@
     errorBox: document.getElementById('errorBox'),
     resultCard: document.getElementById('resultCard'),
     mockBanner: document.getElementById('mockBanner'),
+    caveatBox: document.getElementById('caveatBox'),
+    caveatList: document.getElementById('caveatList'),
     batchMockBanner: document.getElementById('batchMockBanner'),
     verdictBadge: document.getElementById('verdictBadge'),
     modeTag: document.getElementById('modeTag'),
@@ -728,6 +748,8 @@
     els.modeTag.hidden = true;
     els.modeTag.textContent = '';
     els.mockBanner.hidden = true;
+    els.caveatBox.hidden = true;
+    els.caveatList.textContent = '';
     els.resultCard.classList.remove('is-mock');
     els.elapsed.textContent = '';
     els.confidenceValue.textContent = '—';
@@ -738,6 +760,20 @@
     setEvidence('heatmap', null);
     setEvidence('spectrum', null);
     setEvidence('residual', null);
+  }
+
+  function renderCaveats(list) {
+    els.caveatList.textContent = '';
+    var items = Array.isArray(list)
+      ? list.filter(function (t) { return typeof t === 'string' && t; })
+      : [];
+
+    els.caveatBox.hidden = !items.length;
+    items.forEach(function (text) {
+      var li = document.createElement('li');
+      li.textContent = text;   // 用 textContent：提示来自服务端，不能当 HTML 解析
+      els.caveatList.appendChild(li);
+    });
   }
 
   function renderSources(list, traceAvailable) {
@@ -842,6 +878,7 @@
       : 'AI 生成概率 —';
 
     renderSources(data && data.source_top3, data && data.trace_available);
+    renderCaveats(data && data.caveats);
 
     var images = (data && data.images) || {};
     setEvidence('heatmap', images.heatmap);
@@ -1036,6 +1073,18 @@
       mockTag.className = 'tag';
       mockTag.textContent = 'MOCK';
       row.appendChild(mockTag);
+    }
+
+    // 批量行没有详情卡，适用性提示只放 title；但不能只靠悬停——加一个可见标记
+    var caveats = result.ok && result.data && Array.isArray(result.data.caveats)
+      ? result.data.caveats.filter(function (t) { return typeof t === 'string' && t; })
+      : [];
+    if (caveats.length) {
+      var caveatTag = document.createElement('span');
+      caveatTag.className = 'tag';
+      caveatTag.textContent = '需复核';
+      caveatTag.title = caveats.join('\n');
+      row.appendChild(caveatTag);
     }
     return row;
   }

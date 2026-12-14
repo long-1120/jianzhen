@@ -23,6 +23,8 @@
 ``threshold``   判决阈值（可选；``None`` 表示未经 ``src/calibrate.py`` 校准）
 ``model_name``  导出时的主干名；服务端发现与配置不一致就拒绝启动
 ``infer_side``  导出时的推理边长（裁剪边长，见 ADR-009）；同上（边长不一致会让同一张图的分数漂移）
+``backend``     导出时的主干后端（``timm`` / ``torchvision``）；同上。两者权重不同、
+                特征不可混用，而 ``auto`` 会静默回退——不记下来就会用错主干而不报错
 
 用法::
 
@@ -82,6 +84,7 @@ class ModelBundle:
     threshold: float | None = None
     model_name: str = ""
     infer_side: int = 0
+    backend: str = ""
     schema_version: int = SCHEMA_VERSION
 
     # ── 校验 ────────────────────────────────────────────────
@@ -107,6 +110,12 @@ class ModelBundle:
             self.threshold = value
         if not isinstance(self.model_name, str):
             raise BundleError(f"model_name 必须是字符串：{self.model_name!r}")
+        if not isinstance(self.backend, str):
+            raise BundleError(f"backend 必须是字符串：{self.backend!r}")
+        if self.backend and self.backend not in ("timm", "torchvision", "unknown"):
+            raise BundleError(
+                f"backend 只能是 timm / torchvision / unknown / 空串：{self.backend!r}"
+            )
         if not isinstance(self.infer_side, int) or isinstance(self.infer_side, bool):
             raise BundleError(f"infer_side 必须是整数：{self.infer_side!r}")
         if self.infer_side < 0:
@@ -123,6 +132,7 @@ class ModelBundle:
             "threshold": self.threshold,
             "model_name": self.model_name,
             "infer_side": self.infer_side,
+            "backend": self.backend,
         }
 
     @classmethod
@@ -160,6 +170,7 @@ class ModelBundle:
             threshold=data.get("threshold"),
             model_name=data.get("model_name", ""),
             infer_side=data.get("infer_side", 0),
+            backend=data.get("backend", ""),
             schema_version=version,
         )
         return bundle.validate()

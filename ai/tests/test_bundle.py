@@ -180,10 +180,35 @@ def test_unreadable_file_is_rejected(tmp_path):
 def test_fusion_save_records_config_metadata(tmp_path):
     """FusionDetector.save 走模型包格式，并记录训练口径供服务端比对。"""
     fusion, xs, xf = _fusion()
-    path = fusion.save(tmp_path / "detector.joblib", model_name="resnet50", infer_side=512)
+    path = fusion.save(
+        tmp_path / "detector.joblib",
+        model_name="resnet50",
+        infer_side=512,
+        backend="torchvision",
+    )
 
     bundle = ModelBundle.load(path)
 
     assert bundle.model_name == "resnet50"
     assert bundle.infer_side == 512
+    assert bundle.backend == "torchvision"
     assert np.allclose(bundle.fusion.score(xs, xf), fusion.score(xs, xf))
+
+
+def test_backend_roundtrips_and_defaults_to_unknown(tmp_path):
+    """后端是口径的一部分：记了就要能读回来，没记就是空串（未知），不能猜。"""
+    fusion, _, _ = _fusion()
+
+    with_backend = ModelBundle(fusion=fusion, backend="timm").save(tmp_path / "a.joblib")
+    without = ModelBundle(fusion=fusion).save(tmp_path / "b.joblib")
+
+    assert ModelBundle.load(with_backend).backend == "timm"
+    assert ModelBundle.load(without).backend == ""
+
+
+def test_invalid_backend_is_rejected(tmp_path):
+    """写错后端等于把口径写假，宁可导出失败。"""
+    fusion, _, _ = _fusion()
+
+    with pytest.raises(BundleError, match="backend"):
+        ModelBundle(fusion=fusion, backend="pytorch").validate()

@@ -30,6 +30,7 @@ import numpy as np
 import uvicorn
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from PIL import Image
 
 # 主干权重已缓存到本地，强制离线加载：避免启动/首次推理联网检查导致长时间阻塞
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -53,6 +54,9 @@ logger = logging.getLogger("jianzhen.service")
 # 业务参数只来自 ai/configs/base.yaml（见 src/settings.py）：这里不留兜底默认值，
 # 否则又会出现"改了 yaml 不生效、实际跑的是代码里的常量"。
 MODEL_NAME = cfg("model.name")
+# 主干后端同样来自配置，不留 auto：auto 会优先 timm，而模型包是按某个具体后端训的，
+# 用错后端分数会漂且不报错（见 configs/base.yaml 的说明）。
+BACKEND = str(cfg("model.backend"))
 VERSION = "0.1.0"
 # 空域特征也必须先统一到训练尺度：不同原生分辨率下，主干前的重采样细节差异
 # 会让同一张照片的分数漂移（实测手机原图与缩到 512 后可达 0.99 与 0.02）。
@@ -153,6 +157,18 @@ def _load_detector(runtime: Runtime) -> None:
             f"[错误] 模型包推理边长与配置不一致：包内 {bundle.infer_side}，配置 {INFER_SIDE}。\n"
             "        边长（裁剪边长）不同会让同一张图的分数漂移，必须重新训练或改回配置。"
         )
+    if bundle.backend and bundle.backend != _resolved_backend():
+        raise SystemExit(
+            f"[错误] 模型包主干后端与配置不一致：包内 {bundle.backend}，"
+            f"当前 {_resolved_backend()}（configs/base.yaml 的 model.backend，"
+            "可用 JIANZHEN_BACKEND 临时覆盖）。\n"
+            "        timm 与 torchvision 的权重不同、特征不可混用，用错后端分数会漂。"
+        )
+    if not bundle.backend:
+        print(
+            "[警告] 模型包未记录主干后端（老包或未按新流程导出），"
+            f"无法校验当前后端 {_resolved_backend()} 是否与训练时一致"
+        )
 
     threshold = bundle.threshold
     if threshold is None:
@@ -204,14 +220,18 @@ def _runtime(request: Request) -> Runtime:
     return runtime
 
 
+def _resolved_backend() -> str:
+    """当前会用哪个后端：环境变量优先（临时调试），否则配置。"""
+    return os.environ.get("JIANZHEN_BACKEND", BACKEND).strip() or BACKEND
+
+
 def _ensure_backbone(runtime: Runtime):
     if runtime.backbone is None:
         # 按需导入：只有真实推理才需要 torch/timm（见模块顶部的说明）
         from src.features import load_backbone
 
-        # 默认 auto：先试 timm，网络不通时自动回退 torchvision；可用环境变量强制指定
-        backend = os.environ.get("JIANZHEN_BACKEND", "auto")
-        runtime.backbone = load_backbone(MODEL_NAME, backend=backend)
+        # 不再默认 auto：后端来自配置，并与模型包记录的口径比对（见 _load_detector）
+        runtime.backbone = load_backbone(MODEL_NAME, backend=_resolved_backend())
     return runtime.backbone
 
 
@@ -303,11 +323,37 @@ def _real_payload(runtime: Runtime, path, started):
     }
 
 
+def _caveats(path) -> list[str]:
+    """适用性提示：条件在推理时可查，但**不因此改判决**。
+
+    短边不足 ``infer.side`` 时预处理会放大（唯一引入插值的情形）。实测这条路径对
+    真实照片不可靠：原生 384 的真实图有 50% 被判成 fake（原生 512 只有 2%），
+    见 docs/limits.md L6。所以这里只把话说出来，让调用方知道该不该复核，
+    而不是悄悄把 verdict 改成 unknown——那会把"模型不确定"和"输入不适用"混为一谈。
+    """
+    try:
+        with Image.open(path) as im:
+            short = min(im.size)
+    except Exception:  # 读不出尺寸就不提示，不能让提示本身把推理搞挂
+        return []
+
+    if short >= INFER_SIDE:
+        return []
+    return [
+        f"图片短边仅 {short} 像素，不足 {INFER_SIDE}，推理时已放大；"
+        "原生小图未纳入训练，实测真实照片在该尺寸下误报明显升高，建议用原图复核"
+    ]
+
+
 def _infer_path(runtime: Runtime, path):
     started = time.perf_counter()
     if runtime.mode == "mock" or runtime.fusion is None:
-        return _mock_payload(path, started)
-    return _real_payload(runtime, path, started)
+        payload = _mock_payload(path, started)
+    else:
+        payload = _real_payload(runtime, path, started)
+    # mock 模式也带：提示只依赖上传图本身，联调界面时就能看到这条链路是通的
+    payload["caveats"] = _caveats(path)
+    return payload
 
 
 @app.get("/health")

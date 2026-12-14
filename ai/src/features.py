@@ -45,6 +45,7 @@ def _load_timm(model_name, device):
     accepted = set(inspect.signature(timm.data.create_transform).parameters)
     cfg = {k: v for k, v in cfg.items() if k in accepted}
     transform = timm.data.create_transform(**cfg, is_training=False)
+    _tag_backend(model, "timm")
     return model, transform
 
 
@@ -69,7 +70,31 @@ def _load_torchvision(model_name, device):
 
     model.eval()
     model.to(device)
+    _tag_backend(model, "torchvision")
     return model, transform
+
+
+# 「这个主干到底是哪来的」必须能被追问：timm 与 torchvision 的 resnet50 权重不同
+# （timm 是 a1_in1k，torchvision 是 IMAGENET1K_V2），特征空间不同，同一张图分数会漂。
+# auto 还会静默回退，所以不能只记「请求了什么」，要记「实际用了什么」。
+_BACKEND_ATTR = "_jianzhen_backend"
+
+
+def _tag_backend(model, name):
+    try:
+        setattr(model, _BACKEND_ATTR, name)
+    except Exception:  # 少数模块禁止 setattr；记不下来就当未知，不影响推理
+        pass
+
+
+def backbone_backend(backbone) -> str:
+    """返回 ``load_backbone`` 实际用的后端；无法确认时返回 ``"unknown"``。
+
+    传入已加载的 ``(model, transform)``，而不是请求时写的 backend——``auto`` 可能
+    回退过，记请求值等于记了个假口径。
+    """
+    model = backbone[0] if isinstance(backbone, (tuple, list)) else backbone
+    return str(getattr(model, _BACKEND_ATTR, "unknown"))
 
 
 def load_backbone(model_name="resnet50", device="cpu", backend="auto"):
@@ -189,8 +214,13 @@ def extract(
     return np.concatenate(feats, axis=0), ok_indices
 
 
-def save_cache(npz_path, X, records):
-    """把特征、路径、标签与生成器名写入 npz，返回实际写入的路径。"""
+def save_cache(npz_path, X, records, meta=None):
+    """把特征、路径、标签与生成器名写入 npz，返回实际写入的路径。
+
+    ``meta`` 记录这份特征是按什么口径提出来的（后端 / 主干 / 边长）。没有它，
+    建包时只能靠人记「当时用的是 torchvision 还是 timm」——而这两种权重的特征
+    不可混用（见 ``backbone_backend``）。
+    """
     p = Path(npz_path)
     if p.suffix.lower() != ".npz":
         p = p.with_suffix(".npz")
@@ -199,9 +229,25 @@ def save_cache(npz_path, X, records):
     paths = np.array([r["path"] for r in records])
     y = np.array([r["label"] for r in records], dtype=np.int64)
     generators = np.array([r["generator"] for r in records])
-    np.savez(p, X=X.astype(np.float32), paths=paths, y=y, generators=generators)
+    extra = {}
+    for key in ("backend", "model_name", "side"):
+        value = (meta or {}).get(key)
+        if value is not None:
+            extra[key] = np.array(str(value) if key != "side" else int(value))
+    np.savez(p, X=X.astype(np.float32), paths=paths, y=y, generators=generators, **extra)
     print(f"特征缓存已保存：{p}")
     return p
+
+
+def load_cache_meta(npz_path) -> dict:
+    """读取特征缓存记录的口径；老缓存没有这些键时返回空字典（未知即未知，不猜）。"""
+    data = np.load(npz_path, allow_pickle=False)
+    meta = {}
+    for key in ("backend", "model_name", "side"):
+        if key in data.files:
+            value = data[key]
+            meta[key] = int(value) if key == "side" else str(value)
+    return meta
 
 
 def load_cache(npz_path):
@@ -247,15 +293,26 @@ def main():
 
     paths = [r["path"] for r in records]
     start = time.perf_counter()
+    # 显式加载主干：只有拿到模型对象，才知道 auto 实际回退到了哪个后端
+    backbone = load_backbone(args.model, args.device, args.backend)
     X, ok_indices = extract(
-        paths, args.model, device=args.device, backend=args.backend,
+        paths, args.model, device=args.device, backbone=backbone,
         side=args.side or None,
     )
     elapsed = time.perf_counter() - start
 
     records = [records[i] for i in ok_indices]
     print(f"特征形状：{X.shape}，耗时 {elapsed:.2f}s")
-    save_cache(args.out, X, records)
+    save_cache(
+        args.out,
+        X,
+        records,
+        meta={
+            "backend": backbone_backend(backbone),
+            "model_name": args.model,
+            "side": args.side,
+        },
+    )
 
 
 if __name__ == "__main__":
